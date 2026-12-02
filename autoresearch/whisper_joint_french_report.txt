@@ -1,0 +1,38 @@
+B029 held-out test: a comparison on the established benchmark folds (they shaped B022–B028),
+not independent confirmation. Best epoch picked on dev. Rows average seeds 42/43.
+EN UR / FR UR / mean UR / accuracy (%), arms: Human labels (B022) | B024 CaFE-only French targets | B029 joint French targets
+S1F1  65.13 / 75.52 / 70.32 / 63.17    67.26 / 78.12 / 72.69 / 65.23    67.14 / 70.31 / 68.72 / 63.94
+S2F2  64.97 / 81.25 / 73.11 / 65.31    67.84 / 66.67 / 67.25 / 66.40    67.38 / 62.50 / 64.94 / 65.67
+S3F3  58.94 / 55.73 / 57.34 / 58.87    62.21 / 59.38 / 60.79 / 62.35    62.39 / 58.85 / 60.62 / 62.51
+S4F4  59.60 / 69.79 / 64.70 / 61.03    60.63 / 65.10 / 62.87 / 62.29    60.55 / 64.06 / 62.30 / 62.11
+S5F5  61.99 / 54.69 / 58.34 / 60.60    63.28 / 53.65 / 58.46 / 62.11    63.28 / 53.12 / 58.20 / 62.08
+
+Means over five folds and two seeds, test (dev at the selected epoch)
+Human labels (B022)             62.13 / 67.40 / 64.76 / 61.80   (dev 65.23 / 71.46 / 68.34 / 65.93)
+B024 CaFE-only French targets   64.24 / 64.58 / 64.41 / 63.67   (dev 66.39 / 70.73 / 68.56 / 67.36)
+B029 joint French targets       64.15 / 61.77 / 62.96 / 63.26   (dev 66.35 / 70.31 / 68.33 / 67.23)
+
+Test: B029 minus each control (pp; paired fold/seed 95% bootstrap intervals)
+vs B024: EN UR -0.10 [-0.39, +0.11] | FR UR -2.81 [-6.15, -0.42] | Mean UR -1.45 [-3.20, -0.18] | Accuracy -0.41 [-1.09, +0.06]
+  French fold differences: -7.81, -4.17, -0.52, -1.04, -0.52
+  French fold signs: -----
+vs B022 labels: EN UR +2.02 [+0.86, +3.33] | FR UR -5.62 [-12.81, +0.63] | Mean UR -1.80 [-5.54, +1.72] | Accuracy +1.46 [-0.11, +3.15]
+  French fold differences: -5.21, -18.75, +3.12, -5.73, -1.56
+  French fold signs: --+--
+
+Dev: B029 minus each control (pp; paired fold/seed 95% bootstrap intervals)
+vs B024: EN UR -0.04 [-0.54, +0.31] | FR UR -0.42 [-0.94, +0.21] | Mean UR -0.23 [-0.38, -0.08] | Accuracy -0.13 [-0.49, +0.11]
+  French fold differences: -1.04, +0.52, -0.52, +0.00, -1.04
+  French fold signs: -+-0-
+vs B022 labels: EN UR +1.12 [-0.81, +2.81] | FR UR -1.15 [-3.85, +0.94] | Mean UR -0.01 [-0.87, +0.93] | Accuracy +1.30 [-0.02, +2.70]
+  French fold differences: -2.60, +0.52, -3.65, +1.04, -1.04
+  French fold signs: -+-+-
+
+Pre-registered verdicts (test, margin 2 UR points)
+Primary, French vs B024: -2.81 [-6.15, -0.42] -> useful gain ruled out; any positive gain not supported (lo <= 0)
+Prediction (+1 to +3): falsified
+Secondary, EN vs B024 within ±1: -0.10 [-0.39, +0.11]
+Secondary, equal-language mean vs B024: -1.45 [-3.20, -0.18] -> useful gain ruled out; any positive gain not supported
+Secondary, equal-language mean vs B022 labels: -1.80 [-5.54, +1.72] -> useful gain ruled out; any positive gain not supported
+
+B029 student top-1 agreement with each French head on CaFE dev (descriptive; B024 students kept no dev predictions): CaFE-only head 65.24%, joint head 65.00%
