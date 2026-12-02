@@ -955,5 +955,12 @@ Remaining levers need more than a 15-min budget (stronger teachers, patient func
   - No paper found that trains a KD teacher on a second same-language corpus to improve its targets on the first.
 - **Tried before:** B024 (CaFE-only French head targets), B025 (Oréau clips in the student with hard labels or CaFE-only-head targets), A013 (joint heads, teacher-side only, five heads per fold). No student has been trained on joint-head targets.
 - **Cost:** one target/pre-flight kernel (~15–20 min T4) + two student kernels (~70 + ~100 min, like B024).
+- **Pre-flight (kernel `b029-joint-targets`, archive `b305262`, CUDA fp16; recorded 2026-12-02 before any student job).** The refit CaFE-only head reproduced B024's French dev UR exactly on all five folds, and its train argmax agreed 100% with B024's archived logits (max |score diff| ≤ 0.06). Per fold F1–F5, B024 CaFE-only / joint:
+  - CaFE dev UR: 83.33 / 86.46, 92.71 / 90.62, 78.12 / 79.17, 61.46 / 67.71, 62.50 / 62.50; mean **75.63 / 77.29 (+1.67)**, per fold +3.12, −2.08, +1.04, +6.25, 0.00. Stop rule (joint > 2 pts below): **pass**.
+  - Mean normalised entropy (/ ln 4) on CaFE train clips at T = 5: 0.807 / 0.830, 0.810 / 0.834, 0.804 / 0.827, 0.798 / 0.819, 0.807 / 0.828 (mean 0.805 / 0.828). At T = 1: 0.059 / 0.083, 0.058 / 0.080, 0.050 / 0.070, 0.047 / 0.066, 0.055 / 0.077 (mean 0.054 / 0.075).
+  - Top-1 agreement with human labels on CaFE train: 100% / 100% on every fold. Top-1 agreement between the two heads: **100%** on every fold. Score sd 3.72 / 3.49 (mean).
+  - Joint head Oréau in-sample UR 100% on every fold (descriptive only; train clips).
+  - **What changed:** on the student's CaFE train clips the swap changes no target class; it only softens the French targets a little (entropy +0.02 at T = 5, score scale −6%). The prediction rested on "less over-fitted" targets; the pre-flight shows the targets are still label-perfect on train, so any student effect must come from the small change in the non-argmax mass. This lowers the prior on a ≥ 2-pt French gain; the pre-registered rule says continue, so the 10 student jobs run unchanged.
+  - **Deviation (code, no effect on results):** the student kernels inline the current `whisper_distillation.run_student`, which differs from the B024 build by an extra `fr_train_digest` computation and the `trainer_factory` hook (no RNG use, no data change), plus a dev re-evaluation after the best-checkpoint reload to save dev predictions.
 
 ## Needs human
