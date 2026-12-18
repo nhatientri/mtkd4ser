@@ -13,6 +13,7 @@ class PCMWindowProcessor extends AudioWorkletProcessor {
     this.write = 0;       // next write position in the ring
     this.total = 0;       // samples received since the start
     this.sinceHop = 0;
+    this.clockSent = false;
   }
 
   emit() {
@@ -23,6 +24,10 @@ class PCMWindowProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs) {
+    if (!this.clockSent) {
+      this.clockSent = true;
+      this.port.postMessage({type: "clock", total: this.total, rate: sampleRate});
+    }
     const channels = inputs[0];
     if (!channels.length) return true;
     for (let i = 0; i < channels[0].length; i++) {

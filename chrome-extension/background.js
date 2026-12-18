@@ -46,6 +46,17 @@ async function state() {
   return await hasOffscreenDocument() ? audioCommand("state") : {status: "idle"};
 }
 
+function sanitizeTranscription(raw) {
+  if (!raw || typeof raw !== "object") return undefined;
+  return {
+    micDeviceId: typeof raw.micDeviceId === "string" && raw.micDeviceId ? raw.micDeviceId : null,
+    transcriptionEnabled: raw.transcriptionEnabled !== false,
+    micEnabled: raw.micEnabled !== false,
+    customerLocale: typeof raw.customerLocale === "string" && raw.customerLocale ? raw.customerLocale : "en-US",
+    agentLocale: typeof raw.agentLocale === "string" && raw.agentLocale ? raw.agentLocale : "en-US",
+  };
+}
+
 async function changeCapture(message) {
   if (message.command === "stop") {
     const result = await hasOffscreenDocument() ? await audioCommand("stop") : {status: "idle"};
@@ -71,7 +82,12 @@ async function changeCapture(message) {
       ? "Click the Speech Emotion toolbar button while on this tab, then press Start."
       : error.message);
   }
-  const result = await audioCommand("start", {streamId, tabId: message.tabId, backend: message.backend});
+  const result = await audioCommand("start", {
+    streamId,
+    tabId: message.tabId,
+    backend: message.backend,
+    transcription: sanitizeTranscription(message.transcription),
+  });
   if (result.status === "active") await showBadge(IDLE_BADGE);
   return result;
 }

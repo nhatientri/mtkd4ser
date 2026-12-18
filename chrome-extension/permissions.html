@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Speech Emotion · Microphone &amp; Speech Packs</title>
+  <link rel="stylesheet" href="sidepanel.css">
+  <style>
+    body { max-width: 560px; margin: 24px auto; }
+    .perm-actions { display: grid; gap: 10px; }
+    .perm-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .perm-row button { flex: 1; min-width: 150px; }
+  </style>
+</head>
+<body>
+  <header>
+    <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+    <h1>Microphone &amp; On-Device Speech Packs</h1>
+  </header>
+
+  <main>
+    <section class="card" aria-labelledby="mic-title">
+      <div class="card-head">
+        <h2 id="mic-title">Agent Microphone</h2>
+        <span id="mic-perm-badge" class="sync-badge" data-state="disconnected">Checking…</span>
+      </div>
+      <div class="perm-actions">
+        <p class="muted">Grant microphone access once in this tab so two-way transcription can capture your voice alongside tab audio. Raw audio never leaves your computer.</p>
+        <button id="grant-mic" type="button">Grant Microphone Access</button>
+        <label class="setting">
+          <span>Microphone device</span>
+          <select id="mic-device" disabled>
+            <option value="">Default microphone</option>
+          </select>
+        </label>
+        <p id="mic-status" class="muted small" aria-live="polite">Checking microphone permission…</p>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="pack-title">
+      <div class="card-head">
+        <h2 id="pack-title">On-Device Speech Packs</h2>
+        <span id="pack-badge" class="sync-badge" data-state="disconnected">Checking…</span>
+      </div>
+      <div class="perm-actions">
+        <p class="muted">On-device transcription enforces <code>processLocally = true</code> and never sends audio to cloud speech servers.</p>
+        <label class="setting">
+          <span>Language pack</span>
+          <select id="pack-locale">
+            <option value="en-US">English (US · en-US)</option>
+            <option value="en-GB">English (UK · en-GB)</option>
+            <option value="fr-FR">French (fr-FR)</option>
+            <option value="vi-VN">Vietnamese (vi-VN)</option>
+          </select>
+        </label>
+        <div class="perm-row">
+          <button id="check-pack" class="secondary" type="button">Check availability</button>
+          <button id="install-pack" type="button">Download on-device pack</button>
+        </div>
+        <p id="pack-status" class="muted small" aria-live="polite">Checking on-device speech availability…</p>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="permissions.js"></script>
+</body>
+</html>

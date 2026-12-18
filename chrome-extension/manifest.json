@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MTKD4SER · Speech Emotion",
-  "description": "Experimental English and French speech-emotion estimates for Chrome tab audio, processed on this computer.",
+  "description": "Experimental English/French speech-emotion estimates and optional on-device transcription for Chrome audio, processed on this computer.",
   "version": "0.2.0",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -12,6 +12,7 @@
     "tabCapture"
   ],
   "host_permissions": [
+    "http://localhost/*",
     "http://127.0.0.1/*"
   ],
   "action": {

@@ -1,6 +1,8 @@
 import {LABELS, argmax} from "./smoothing.js";
-import {Timeline, capitalize, insertByEnd} from "./timeline.js";
+import {Timeline, capitalize, clock, insertByEnd} from "./timeline.js";
 import {DEFAULT_BACKEND} from "./predictors.js";
+import {createSyncPanel} from "./sync-panel.js";
+import {installLocalAsr, probeLocalAsr} from "./transcriber.js";
 
 const $ = selector => document.querySelector(selector);
 const statusLabel = $("#state");
@@ -15,21 +17,35 @@ const summaryEl = $("#summary");
 const modelEl = $("#model");
 const csvButton = $("#export-csv");
 const srtButton = $("#export-srt");
+const exportTxtButton = $("#export-transcript-txt");
+const exportJsonButton = $("#export-transcript-json");
 const backendSelect = $("#backend");
+
+const txModeBadge = $("#tx-mode");
+const txEnabledInput = $("#tx-enabled");
+const txMicInput = $("#tx-mic");
+const txCustomerLocale = $("#tx-customer-locale");
+const txAgentLocale = $("#tx-agent-locale");
+const txPermissionsBtn = $("#tx-permissions");
+const txInstallPackBtn = $("#tx-install-pack");
+const txMicLabel = $("#tx-mic-label");
+const txPackStatus = $("#tx-pack-status");
+const transcriptCard = $("#transcript-card");
+const transcriptCount = $("#transcript-count");
+const transcriptList = $("#transcript-list");
+
 const offscreenUrl = chrome.runtime.getURL("offscreen.html");
 const percent = new Intl.NumberFormat(undefined, {style: "percent"});
 
-let view = {status: "idle", entries: []};
+let view = {status: "idle", entries: [], transcripts: []};
 let busy = false;
 let sourceRequest = 0;
+let txMicDeviceId = null;
+let txMicLabelText = "";
+const syncPanel = createSyncPanel({$, getView: () => view, percent});
 
 function send(command, fields = {}) {
   return chrome.runtime.sendMessage({target: "worker", command, ...fields});
-}
-
-function clock(t) {
-  const m = Math.floor(t / 60);
-  return `${m}:${(t - 60 * m).toFixed(0).padStart(2, "0")}`;
 }
 
 function bars(list, values, kinds = LABELS) {
@@ -67,13 +83,19 @@ function cell(entry) {
 
 function renderNow() {
   const active = view.status === "active";
+  const finalizing = Boolean(view.finalizing);
   const current = view.current;
   document.body.toggleAttribute("data-active", active);
   button.toggleAttribute("data-active", active);
-  button.disabled = busy;
-  button.textContent = active ? "Stop analysis" : "Start analysis";
+  button.disabled = busy || finalizing;
+  button.textContent = finalizing ? "Finalizing…" : (active ? "Stop analysis" : "Start analysis");
   backendSelect.disabled = active || busy;  // the backend is chosen per session
-  statusLabel.textContent = active ? "Listening" : "Idle";
+  txEnabledInput.disabled = active || busy;
+  txMicInput.disabled = active || busy || !txEnabledInput.checked;
+  txCustomerLocale.disabled = active || busy || !txEnabledInput.checked;
+  txAgentLocale.disabled = active || busy || !txEnabledInput.checked || !txMicInput.checked;
+  txInstallPackBtn.disabled = active || busy || !txEnabledInput.checked;
+  statusLabel.textContent = finalizing ? "Stopping" : (active ? "Listening" : "Idle");
 
   let text, kind;
   if (current?.state === "emotion") [text, kind] = [capitalize(current.label), current.label];
@@ -84,17 +106,101 @@ function renderNow() {
   emotion.dataset.kind = kind;
 
   const steady = "Smoothed over the last few windows. Updates about every 2 seconds.";
-  detail.textContent = view.error || (active && view.catchingUp
-    ? "Model catching up: this is the last estimate, not the latest audio."
-    : current?.state === "uncertain"
-    ? "The model's scores are too close to call."
-    : current?.state === "no-speech" ? "No clear speech in the last window."
-      : current?.state === "emotion" ? steady
-        : view.note || (active ? "The first estimate arrives after 6 seconds of audio."
-          : "Play English or French speech in this tab, then start."));
+  detail.textContent = view.error || (finalizing
+    ? "Finalizing on-device transcript…"
+    : active && view.catchingUp
+      ? "Model catching up: this is the last estimate, not the latest audio."
+      : current?.state === "uncertain"
+        ? "The model's scores are too close to call."
+        : current?.state === "no-speech" ? "No clear speech in the last window."
+          : current?.state === "emotion" ? steady
+            : view.note || (active ? "The first estimate arrives after 6 seconds of audio."
+              : "Play English or French speech in this tab, then start."));
 
   scores.hidden = !current?.probs;
   if (current?.probs) bars(scores, current.probs);
+}
+
+function renderTranscription() {
+  const active = view.status === "active";
+  const tx = view.transcription;
+  const mode = tx?.mode;
+  let badgeText = "SER only";
+  let badgeState = "disconnected";
+  if (mode === "two-way") {
+    badgeText = "2-way ASR + SER";
+    badgeState = "authenticated";
+  } else if (mode === "customer-only") {
+    badgeText = "Customer-only ASR + SER";
+    badgeState = "offline";
+  } else if (mode === "agent-only") {
+    badgeText = "Agent-only ASR + SER";
+    badgeState = "offline";
+  } else if (!active && txEnabledInput.checked) {
+    badgeText = txMicInput.checked ? "Ready · 2-way" : "Ready · Customer";
+    badgeState = "disconnected";
+  }
+  txModeBadge.textContent = badgeText;
+  txModeBadge.dataset.state = badgeState;
+  txMicLabel.textContent = txMicDeviceId
+    ? `Microphone: ${txMicLabelText || txMicDeviceId}`
+    : "Microphone: Default (open Mic setup to choose)";
+
+  const transcripts = view.transcripts ?? [];
+  const showTranscripts = !active && transcripts.length > 0;
+  transcriptCard.hidden = !showTranscripts;
+  exportTxtButton.disabled = active || transcripts.length === 0;
+  exportJsonButton.disabled = active || transcripts.length === 0;
+
+  if (!showTranscripts) {
+    transcriptCount.textContent = "";
+    transcriptList.replaceChildren();
+    return;
+  }
+
+  transcriptCount.textContent = `${transcripts.length} turn${transcripts.length === 1 ? "" : "s"}`;
+  transcriptList.replaceChildren(...transcripts.map(turn => {
+    const item = document.createElement("li");
+    item.className = "transcript-turn";
+    item.dataset.speaker = turn.speaker === "agent" ? "agent" : "customer";
+
+    const meta = document.createElement("div");
+    meta.className = "transcript-meta";
+    const who = document.createElement("span");
+    who.textContent = turn.speaker === "agent" ? "Agent · Microphone" : "Customer · Tab audio";
+    const time = document.createElement("span");
+    time.textContent = `~${clock((turn.startMs ?? 0) / 1000)}`;
+    meta.append(who, time);
+    if (!turn.isFinal) {
+      const prov = document.createElement("span");
+      prov.className = "transcript-provisional";
+      prov.textContent = "provisional";
+      meta.append(prov);
+    }
+
+    const body = document.createElement("p");
+    body.className = "transcript-text";
+    body.textContent = turn.text ?? "";
+
+    item.append(meta, body);
+    return item;
+  }));
+}
+
+async function refreshPackStatus() {
+  if (!txEnabledInput.checked) {
+    txPackStatus.textContent = "On-device transcription is turned off (SER only).";
+    return;
+  }
+  const locale = txCustomerLocale.value || "en-US";
+  const status = await probeLocalAsr(locale);
+  if (status === "available") {
+    txPackStatus.textContent = `On-device speech pack ready (${locale}).`;
+  } else if (status === "downloadable" || status === "downloading") {
+    txPackStatus.textContent = `${locale} pack is ${status}. Click Download on-device pack.`;
+  } else {
+    txPackStatus.textContent = `On-device speech pack unavailable for ${locale} (SER-only fallback).`;
+  }
 }
 
 async function updateCaptureSource() {
@@ -138,25 +244,32 @@ function updateTimelineMeta() {
 
 function renderModel() {
   const m = view.model;
+  const vad = view.vad;
+  const vadLabel = vad?.mode === "silero" ? "VAD: Silero v6"
+    : vad?.mode === "energy-fallback" ? "VAD: energy fallback" : null;
   if (!m) {
-    modelEl.textContent = "";
+    modelEl.textContent = vadLabel ?? "";
     return;
   }
   const parts = [m.backend, m.model?.backbone, m.model?.checkpoint].filter(Boolean);
   parts.push(m.calibrated ? "calibrated" : "uncalibrated: scores are raw and it never says Uncertain");
+  if (vadLabel) parts.push(vadLabel);
   modelEl.textContent = `Model: ${parts.join(" · ")}`;
 }
 
 function render(next) {
+  syncPanel.onCaptureChange(next.startedAt);
   const sourceChanged = next.tabId !== view.tabId || next.status !== view.status;
-  view = {...next, entries: next.entries ?? []};
+  view = {...next, entries: next.entries ?? [], transcripts: next.transcripts ?? []};
   renderNow();
   renderTimeline();
   renderModel();
+  renderTranscription();
   if (sourceChanged) {
     captureSource.textContent = "Capturing tab audio";
     updateCaptureSource();
   }
+  syncPanel.requestSync();
 }
 
 function download(name, text, type) {
@@ -174,6 +287,36 @@ function exportTimeline(kind) {
   else download(`speech-emotion-${stamp}.srt`, timeline.toSRT(), "application/x-subrip");
 }
 
+function exportTranscript(kind) {
+  const transcripts = view.transcripts ?? [];
+  if (!transcripts.length) return;
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+  if (kind === "txt") {
+    const lines = transcripts.map(turn => {
+      const speaker = turn.speaker === "agent" ? "Agent" : "Customer";
+      const tag = turn.isFinal ? "" : " [provisional]";
+      return `[~${clock((turn.startMs ?? 0) / 1000)}] ${speaker} (${turn.locale})${tag}: ${turn.text}`;
+    });
+    download(`speech-transcript-${stamp}.txt`, lines.join("\n") + "\n", "text/plain");
+  } else {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      startedAt: view.startedAt ?? null,
+      durationS: view.durationS ?? null,
+      mode: view.transcription?.mode ?? "ser-only",
+      turns: transcripts,
+    };
+    download(`speech-transcript-${stamp}.json`, JSON.stringify(payload, null, 2), "application/json");
+  }
+}
+
+function appendTranscriptTurn(turn) {
+  if (!turn) return;
+  const current = view.transcripts ?? [];
+  if (turn.clientTurnId && current.some(t => t.clientTurnId === turn.clientTurnId)) return;
+  view = {...view, transcripts: [...current, turn]};
+}
+
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (message.target !== "panel" || sender.url !== offscreenUrl || busy) return;
   if (message.event === "status") {
@@ -189,6 +332,12 @@ chrome.runtime.onMessage.addListener((message, sender) => {
     timelineEl.insertBefore(cell(message.entry), timelineEl.children[index] ?? null);
     if (atEnd) timelineEl.scrollLeft = timelineEl.scrollWidth;
     updateTimelineMeta();
+    syncPanel.requestSync();
+  } else if (message.event === "transcript") {
+    if (message.transcription) view = {...view, transcription: message.transcription};
+    appendTranscriptTurn(message.turn);
+    renderTranscription();
+    syncPanel.requestSync();
   }
 });
 
@@ -211,8 +360,27 @@ button.addEventListener("click", async () => {
       next = await send("stop");
     } else {
       button.textContent = "Starting analysis…";
-      const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
-      next = await send("start", {tabId: tab?.id, backend: backendSelect.value});
+      const [[tab], stored] = await Promise.all([
+        chrome.tabs.query({active: true, currentWindow: true}),
+        chrome.storage.local.get({
+          micDeviceId: null,
+          transcriptionEnabled: true,
+          micEnabled: true,
+          customerLocale: "en-US",
+          agentLocale: "en-US",
+        }),
+      ]);
+      next = await send("start", {
+        tabId: tab?.id,
+        backend: backendSelect.value,
+        transcription: {
+          micDeviceId: stored.micDeviceId ?? txMicDeviceId ?? null,
+          transcriptionEnabled: txEnabledInput.checked,
+          micEnabled: txMicInput.checked,
+          customerLocale: txCustomerLocale.value || stored.customerLocale || "en-US",
+          agentLocale: txAgentLocale.value || stored.agentLocale || "en-US",
+        },
+      });
     }
   } catch (error) {
     next = {...view, error: error.message};
@@ -224,8 +392,78 @@ button.addEventListener("click", async () => {
 
 csvButton.addEventListener("click", () => exportTimeline("csv"));
 srtButton.addEventListener("click", () => exportTimeline("srt"));
+exportTxtButton.addEventListener("click", () => exportTranscript("txt"));
+exportJsonButton.addEventListener("click", () => exportTranscript("json"));
+
+txPermissionsBtn.addEventListener("click", () => {
+  chrome.tabs?.create?.({url: chrome.runtime.getURL("permissions.html")});
+});
+
+txInstallPackBtn.addEventListener("click", async () => {
+  if (view.status === "active" || busy) return;
+  txInstallPackBtn.disabled = true;
+  txPackStatus.textContent = "Downloading on-device speech pack…";
+  try {
+    const locales = [txCustomerLocale.value || "en-US"];
+    if (txMicInput.checked && txAgentLocale.value && !locales.includes(txAgentLocale.value)) {
+      locales.push(txAgentLocale.value);
+    }
+    for (const locale of locales) {
+      await installLocalAsr(locale);
+    }
+    txPackStatus.textContent = `On-device pack ready (${locales.join(", ")}).`;
+  } catch (error) {
+    txPackStatus.textContent = error?.message || "On-device pack download failed.";
+  } finally {
+    renderNow();
+    renderTranscription();
+  }
+});
+
+function saveTxPrefs() {
+  chrome.storage.local.set({
+    transcriptionEnabled: txEnabledInput.checked,
+    micEnabled: txMicInput.checked,
+    customerLocale: txCustomerLocale.value,
+    agentLocale: txAgentLocale.value,
+  });
+  renderNow();
+  renderTranscription();
+  refreshPackStatus().catch(() => {});
+}
+
+txEnabledInput.addEventListener("change", saveTxPrefs);
+txMicInput.addEventListener("change", saveTxPrefs);
+txCustomerLocale.addEventListener("change", saveTxPrefs);
+txAgentLocale.addEventListener("change", saveTxPrefs);
+
+chrome.storage?.onChanged?.addListener((changes, area) => {
+  if (area !== "local") return;
+  if (changes.micDeviceId) txMicDeviceId = changes.micDeviceId.newValue || null;
+  if (changes.micLabel) txMicLabelText = changes.micLabel.newValue || "";
+  if (changes.micDeviceId || changes.micLabel) renderTranscription();
+});
 
 backendSelect.addEventListener("change", () => chrome.storage.local.set({backend: backendSelect.value}));
-chrome.storage.local.get({backend: DEFAULT_BACKEND}).then(({backend}) => { backendSelect.value = backend; });
+chrome.storage.local.get({
+  backend: DEFAULT_BACKEND,
+  micDeviceId: null,
+  micLabel: "",
+  transcriptionEnabled: true,
+  micEnabled: true,
+  customerLocale: "en-US",
+  agentLocale: "en-US",
+}).then(config => {
+  backendSelect.value = config.backend;
+  txMicDeviceId = config.micDeviceId || null;
+  txMicLabelText = config.micLabel || "";
+  txEnabledInput.checked = Boolean(config.transcriptionEnabled);
+  txMicInput.checked = Boolean(config.micEnabled);
+  txCustomerLocale.value = config.customerLocale || "en-US";
+  txAgentLocale.value = config.agentLocale || "en-US";
+  renderNow();
+  renderTranscription();
+  refreshPackStatus().catch(() => {});
+});
 
 send("state").then(render, error => render({status: "idle", error: error.message}));

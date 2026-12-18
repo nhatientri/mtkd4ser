@@ -29,6 +29,106 @@
       </select>
     </label>
 
+    <section class="card tx-card" aria-label="On-device transcription">
+      <div class="card-head tx-head">
+        <h2>On-device transcription</h2>
+        <span id="tx-mode" class="sync-badge" data-state="disconnected">SER only</span>
+      </div>
+      <div class="tx-body">
+        <label class="sync-toggle">
+          <input id="tx-enabled" type="checkbox" checked>
+          <span>Enable local transcription (on-device only)</span>
+        </label>
+        <label class="sync-toggle">
+          <input id="tx-mic" type="checkbox" checked>
+          <span>Include agent microphone</span>
+        </label>
+        <label class="setting">
+          <span>Customer language</span>
+          <select id="tx-customer-locale">
+            <option value="en-US">English (US)</option>
+            <option value="en-GB">English (UK)</option>
+            <option value="fr-FR">French (FR)</option>
+            <option value="vi-VN">Vietnamese (VN)</option>
+          </select>
+        </label>
+        <label class="setting">
+          <span>Agent language</span>
+          <select id="tx-agent-locale">
+            <option value="en-US">English (US)</option>
+            <option value="en-GB">English (UK)</option>
+            <option value="fr-FR">French (FR)</option>
+            <option value="vi-VN">Vietnamese (VN)</option>
+          </select>
+        </label>
+        <div class="row">
+          <button id="tx-permissions" class="secondary" type="button">Mic setup &amp; permissions</button>
+          <button id="tx-install-pack" class="secondary" type="button">Download on-device pack</button>
+        </div>
+        <p id="tx-mic-label" class="muted small">Microphone: Default</p>
+        <p id="tx-pack-status" class="muted small" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section class="card sync-card" aria-label="Enterprise Sync">
+      <details id="sync-panel">
+        <summary class="sync-summary">
+          <span class="sync-heading">Enterprise Sync</span>
+          <span id="sync-status" class="sync-badge" data-state="disconnected">Disconnected</span>
+        </summary>
+        <div class="sync-body">
+          <label class="sync-toggle">
+            <input id="sync-enabled" type="checkbox">
+            <span>Enable enterprise sync</span>
+          </label>
+          <label class="sync-toggle">
+            <input id="sync-transcripts" type="checkbox">
+            <span>Sync on-device transcripts (opt-in)</span>
+          </label>
+          <label class="field">
+            <span>Server URL</span>
+            <input id="sync-url" type="url" placeholder="http://localhost:8000" autocomplete="url">
+          </label>
+          <div class="sync-fields">
+            <label class="field">
+              <span>Email</span>
+              <input id="sync-email" type="email" placeholder="agent@mtkd4ser.com" autocomplete="username">
+            </label>
+            <label id="sync-password-row" class="field">
+              <span>Password</span>
+              <input id="sync-password" type="password" placeholder="Password" autocomplete="current-password">
+            </label>
+          </div>
+          <div class="row sync-auth-row">
+            <button id="sync-auth-btn" class="secondary" type="button">Log in</button>
+            <button id="sync-discard" class="secondary" type="button" hidden>Discard pending sync</button>
+          </div>
+          <p id="sync-auth-status" class="muted small" aria-live="polite">Not signed in</p>
+          <label class="field">
+            <span>Session title</span>
+            <input id="sync-title" type="text" maxlength="255" placeholder="Call + start time">
+          </label>
+          <label class="setting">
+            <span>Language</span>
+            <select id="sync-language">
+              <option value="en">English (en)</option>
+              <option value="fr">French (fr)</option>
+              <option value="unknown">Unknown</option>
+            </select>
+          </label>
+          <p class="muted small">Raw audio never leaves this computer. Emotion metadata syncs when enabled; on-device transcripts sync only if opted in.</p>
+        </div>
+      </details>
+      <!-- The live region stays in the page (only the box inside it is hidden), so a screen reader
+           announces the first alert too. -->
+      <div role="alert">
+      <div id="sync-alert" class="sync-alert" hidden>
+        <span id="sync-alert-text"></span>
+        <button id="sync-alert-dismiss" type="button" class="sync-alert-dismiss" aria-label="Dismiss this alert">×</button>
+      </div>
+      </div>
+    </section>
+
     <section class="card" aria-labelledby="timeline-title">
       <div class="card-head">
         <h2 id="timeline-title">Timeline</h2>
@@ -54,13 +154,25 @@
       <ul id="summary" class="bars"></ul>
     </section>
 
+    <section id="transcript-card" class="card" aria-labelledby="transcript-title" hidden>
+      <div class="card-head">
+        <h2 id="transcript-title">Transcript</h2>
+        <span id="transcript-count" class="muted"></span>
+      </div>
+      <ul id="transcript-list" class="transcript-list"></ul>
+    </section>
+
     <section class="card" aria-labelledby="export-title">
       <div class="card-head"><h2 id="export-title">Export</h2></div>
       <div class="row">
         <button id="export-csv" class="secondary" type="button" disabled>CSV</button>
         <button id="export-srt" class="secondary" type="button" disabled>SRT subtitles</button>
       </div>
-      <p class="muted small">Times are seconds since you pressed Start, not the video's own time. Only labels and scores are exported, never audio.</p>
+      <div class="row export-transcript-row">
+        <button id="export-transcript-txt" class="secondary" type="button" disabled>Transcript TXT</button>
+        <button id="export-transcript-json" class="secondary" type="button" disabled>Transcript JSON</button>
+      </div>
+      <p class="muted small">Times are seconds since you pressed Start, not the video's own time. Only labels, scores, and local transcripts are exported, never audio.</p>
     </section>
 
     <p id="model" class="muted small"></p>

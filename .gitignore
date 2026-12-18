@@ -80,9 +80,20 @@ chrome-extension/model/
 chrome-extension/vendor/
 chrome-extension/node_modules/
 
+# Dashboard: npm packages and the production build (npm run build)
+dashboard/node_modules/
+dashboard/dist/
+# Output of `tsc -b` (the npm scripts only type-check, with --noEmit)
+dashboard/*.tsbuildinfo
+dashboard/vite.config.js
+dashboard/vite.config.d.ts
+
 # Personal write-ups and drafts (kept local, not part of the code)
 Claude outputs/
 *.docx
 *.pptx
 reports/
 research_notes/
+
+# Test caches
+.pytest_cache/

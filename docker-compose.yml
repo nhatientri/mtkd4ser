@@ -1,0 +1,23 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: mtkd4ser_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mtkd4ser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mtkd4ser_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-mtkd4ser}
+    ports:
+      # Loopback only (not reachable from the LAN), and 5433 on the host so it never collides with
+      # a natively installed PostgreSQL on 5432. The backend's default DATABASE_URL uses 5433.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - mtkd4ser_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-mtkd4ser} -d ${POSTGRES_DB:-mtkd4ser}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  mtkd4ser_pgdata:

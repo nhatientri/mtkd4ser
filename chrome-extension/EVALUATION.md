@@ -126,3 +126,47 @@ python chrome-extension/tools/replay/score.py --track /tmp/replay_dev
 **Most promising next change**, not yet tested: segment the stream into **utterances** using the speech gate (speech runs split at pauses), and run the model once per utterance instead of on fixed overlapping windows. This matches the training condition. The 92% vs 72% split above is the evidence for it.
 
 **Harness fixes after this run:** music segments are now 16 s, each followed by 10 s of silence, so false speech can be measured for both.
+
+### Dev replay 2 (2026-12-18): Silero VAD vs energy fallback (CHANGE18)
+
+**Setup:**
+- Chrome 159, Apple M1, in-browser backend (WASM ×1), `cv_f1_MTKD.pth` calibrated.
+- A new dev track (`--per-class 5`, seed 0): 40 clips, 4 × 16 s music segments each followed by 10 s of silence, 463 s in all. Offline UR on these clips is 77.5% (31/40), the same as dev replay 1.
+- Two runs on the same track, back to back, 234 windows each, 0 panel errors, 0 skipped windows.
+  - **Silero:** the extension as it is (`vad.mode = "silero"`).
+  - **Energy fallback:** the same extension without `vendor/silero_vad.onnx`, so the gate falls back to `vad.js` (`vad.mode = "energy-fallback"`).
+
+| Metric | Silero | Energy fallback |
+|---|---|---|
+| False speech, music (windows fully inside music) | **0% (0/20)** | 100% (20/20) |
+| False speech, silence | 0% (0/8) | 0% (0/8) |
+| Clips with no window sent to the model | 2 | 0 |
+| Replay–offline agreement | 78.9% (30/38) | 85.0% (34/40) |
+| UR replay (offline on the same clips) | 65.0% (76.3%); EN 76.7, FR 55.0 | 70.0% (77.5%); EN 80.0, FR 60.0 |
+| Coverage / displayed accuracy | 64% / 70% | 58% / 74% |
+| Label delay median / p90; clips never shown | 4.6 s / 6.5 s; 15 | 4.6 s / 6.9 s; 17 |
+
+**Reading:**
+- **Music rejection holds in real tab capture.** This confirms the offline benchmark (`benchmarks/results_asr_in_browser.md`, 0/79).
+- **The speech differences are within noise.** On the 38 clips both runs labelled, energy agrees with offline on 34 and Silero on 30. The discordant clips split 3 against Silero and 1 against energy (exact McNemar p ≈ 0.63). The UR gap (5 pp) is under 1 SE at n = 40. Most of these differences come from Silero trimming a different speech span, which changes what the model sees.
+- **Possible risk, too few clips to tell: quiet sad speech.** Both clips that Silero passed no window from are soft English sadness clips (ids 3 and 38, 3.8 s and 2.8 s). On those windows, Silero finds 0.70 s and 0.96 s of speech, under `minWindowSpeechS = 1.0`; the energy gate finds 3.8 s and 2.9 s. Lowering `speechThreshold` from 0.5 to 0.35 does not change this (0.74 s and 0.96 s). A lower `minWindowSpeechS` would let both through, and music would still be rejected (Silero finds 0 s of speech in it). Not changed: check on more sad clips first (`--per-class 15`).
+- **Silero cost**, timed in an extension page of Chrome 159 on the same ORT WASM build (39 windows of 6 s): model load 317 ms; per window median 41 ms, p90 53 ms, max 138 ms. The energy gate takes under 2 ms. Silero runs on the offscreen main thread, but at about 2% of the 2 s hop it caused no skipped windows.
+
+### Silero VAD feasibility check on every dev clip (2026-12-18, gate only, no playback)
+
+A check of how Silero performs as it is, not a tuning run. Both gates ran in an extension page of Chrome 159 on the same ORT WASM build, over a track of all 345 dev clips (2.5–8 s, 261 EN, 84 FR) plus 4 music segments. They used the extension's own 6 s window / 2 s hop grid, 1,521 windows in all. A clip **reaches the model** if any window overlapping it by ≥ 1 s passes the gate (`score.py`'s rule).
+
+| | Silero | Energy gate |
+|---|---|---|
+| Music windows passed | **0/20** | 20/20 |
+| Clips that never reach the model | 8/345 (2.3%) | 0/345 |
+| … English sadness | **7/55 (12.7%)** | 0/55 |
+| … every other EN class | 1/206 (happiness) | 0/206 |
+| … French (all classes) | 0/84 | 0/84 |
+| Speech windows passed | 85% | 97% |
+| Time per 6 s window | median 40 ms, p90 43 ms, max 90 ms | < 2 ms |
+
+**Reading:**
+- **Silero is practical here.** It removes music false positives completely, costs about 2% of the hop, and loses no French clip.
+- **It has one measurable cost: short, quiet English sad speech.** 7 of 55 English sadness clips never reach the model, against 1 of 206 in the other English classes (Fisher exact p < 0.001), so the dev-replay misses were not chance. All 8 missed clips are short (2.6–3.8 s). Silero finds 0.70–0.99 s of speech in their best window, just under `minWindowSpeechS = 1.0`; the energy gate finds the whole clip.
+- **What would change this, not tried:** a lower Silero-only `minWindowSpeechS` (about 0.7 s) would let all 8 through, while music stays at 0 s of detected speech. Its effect on noise and silence is untested, so this is left as an option, not a change.

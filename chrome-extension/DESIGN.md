@@ -8,12 +8,12 @@ A Chrome extension that listens to the current tab's audio (a video, a podcast) 
 
 **Goals**
 - A steady, readable estimate next to the video, updated every ~2 s.
-- Audio stays on the user's machine. Nothing is uploaded or stored.
+- Audio stays on the user's machine. Enterprise Sync is off by default; when enabled, emotion metadata (and optional opt-in on-device transcripts) sync to the configured backend.
 - Honest output: calibrated confidence, plus "Uncertain" and "No speech" states.
 - A session timeline that can be exported.
 
 **Non-goals**
-- Speaker identification, transcription, languages other than EN/FR, or more than 4 classes.
+- Speaker voiceprint identification, emotion languages other than EN/FR, or more than 4 emotion classes.
 - Any judgement about real people (hiring, health, monitoring meetings). This is a research demo.
 - The Chrome Web Store.
 
@@ -81,10 +81,11 @@ Automated tab test: real capture of a 99.5 s track of labelled dev clips, the in
 - **Toolbar badge** in the emotion's colour (ANG/HAP/NEU/SAD, "?" when uncertain).
 
 ### Privacy
-- No audio is stored or exported.
-- History lives in memory until the next session.
-- The in-browser mode makes no network calls.
-- Permissions: `tabCapture`, `offscreen`, `sidePanel`, `activeTab`, plus host access to `127.0.0.1` only.
+- Raw audio never leaves the browser and is never stored or exported.
+- On-device transcription enforces `processLocally = true` fail-closed (no cloud ASR fallback).
+- Enterprise Sync is disabled by default; when enabled, emotion metadata syncs and on-device transcripts sync only when explicitly opted in (`syncTranscripts: false` default). The opt-in is locked for the whole call, from its start (also when the agent signs in partway through). Only the boolean preference is saved to `chrome.storage.local`; transcript text and unsent turns stay in memory and are never written to disk.
+- Local history and pending transcripts live in memory until the next session.
+- Permissions: `tabCapture`, `offscreen`, `sidePanel`, `activeTab`, `storage`, plus host access to `127.0.0.1`/`localhost` only.
 
 ## 3. Phases
 

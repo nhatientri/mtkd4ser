@@ -86,3 +86,10 @@ export function srtTime(t) {
   const pad = (v, n = 2) => String(v).padStart(n, "0");
   return `${pad(h)}:${pad(m)}:${pad(s)},${pad(ms, 3)}`;
 }
+
+/** "m:ss" for the panel. Rounds the whole time first, so 59.6 s reads "1:00", never "0:60". */
+export function clock(t) {
+  const total = Number.isFinite(t) && t >= 0 ? Math.round(t) : 0;
+  const m = Math.floor(total / 60);
+  return `${m}:${String(total - 60 * m).padStart(2, "0")}`;
+}

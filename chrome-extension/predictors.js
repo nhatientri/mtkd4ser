@@ -1,14 +1,19 @@
 // Inference backends behind one interface:
-//   await predictor.load()          → {labels, temperature, threshold, calibrated, model}
-//   await predictor.predict(x16k)   → array of 4 scores whose softmax is the class probabilities
-//                                     (logits or log-probabilities; temperature applies to either)
-// The ONNX (in-browser) backend is added in a later phase, behind the same interface.
+//   await predictor.load()              → {labels, temperature, threshold, calibrated, model}
+//   await predictor.predict(x16k, sig)  → array of 4 scores whose softmax is the class probabilities
+//                                         (logits or log-probabilities; temperature applies to either)
 
 import {MODEL_RATE, toInt16} from "./resample.js";
 
 export const SERVER_URL = "http://127.0.0.1:8765";
 
 export class BusyError extends Error {}
+
+function abortErrorFrom(signal) {
+  return signal?.reason instanceof Error
+    ? signal.reason
+    : new DOMException("Aborted", "AbortError");
+}
 
 export class ServerPredictor {
   constructor(url = SERVER_URL, fetchImpl = (...args) => fetch(...args)) {
@@ -62,21 +67,154 @@ export class ServerPredictor {
 
 // In-browser inference with onnxruntime-web (vendored by `npm run vendor`) on the model written by
 // `python export_extension_model.py --onnx --int8`. No network access at all.
-// provider: "wasm" (default) or "webgpu". In Chrome 158 the WebGPU backend fails at run time on
-// this graph (ScatterND with a zero-sized tensor), so it is opt-in for experiments only.
-// threads: WASM threads (0 = up to 4 if the page is cross-origin isolated, else 1). The extension is
-// NOT isolated on purpose: with COOP/COEP in the manifest, tab capture fails in the offscreen document
-// ("Error starting tab capture"), so inference is single-threaded: ~1.2 s per 6 s window on an M1,
-// under the 2 s hop (CHANGE17).
-// model: "auto" = fp32 model.onnx: exact, and as fast as int8 single-threaded (1223 vs 1193 ms median,
-// p95 1244 vs 1445 ms), so int8 (half the size) is only used when named.
+// By default runs inside a static `'self'` module Web Worker (`onnx-worker.js`, proxy = false,
+// numThreads = 1) so SpeechRecognition callbacks in offscreen.js are never stalled by ~1.2 s
+// inference runs without requiring COOP/COEP headers.
 export class OnnxPredictor {
-  constructor({base = globalThis.chrome?.runtime?.getURL?.("") ?? "./", provider = "wasm", threads = 0,
-    model = "auto"} = {}) {
-    Object.assign(this, {base, provider, threads, model});
+  constructor({
+    base = globalThis.chrome?.runtime?.getURL?.("") ?? "./",
+    provider = "wasm",
+    threads = 1,
+    model = "auto",
+    useWorker = typeof Worker !== "undefined",
+    workerFactory = null,
+  } = {}) {
+    Object.assign(this, {base, provider, threads, model, useWorker, workerFactory});
+    this.worker = null;
+    this._nextId = 0;
+    this._pending = new Map();
+    this._loadPromise = null;
+    this._loadedResult = null;
+    this._hasLoadedOnce = false;
+  }
+
+  _createWorker() {
+    if (this.workerFactory) return this.workerFactory();
+    const url = globalThis.chrome?.runtime?.getURL?.("onnx-worker.js")
+      ?? new URL("onnx-worker.js", import.meta.url).href;
+    return new Worker(url, {type: "module"});
+  }
+
+  _terminateWorker(reason = new Error("ONNX worker terminated.")) {
+    const worker = this.worker;
+    this.worker = null;
+    this._loadPromise = null;
+    this._loadedResult = null;
+    for (const entry of this._pending.values()) {
+      entry.reject(reason);
+    }
+    this._pending.clear();
+    worker?.terminate?.();
+  }
+
+  _postToWorker(payload, transfer = [], signal = null) {
+    if (signal?.aborted) {
+      return Promise.reject(abortErrorFrom(signal));
+    }
+    if (!this.worker) {
+      return Promise.reject(new Error("ONNX worker is not running."));
+    }
+    const id = ++this._nextId;
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        signal?.removeEventListener("abort", onAbort);
+      };
+      const onAbort = () => {
+        this._pending.delete(id);
+        cleanup();
+        const err = abortErrorFrom(signal);
+        this._terminateWorker(err);
+        reject(err);
+      };
+      this._pending.set(id, {
+        resolve: value => {
+          cleanup();
+          resolve(value);
+        },
+        reject: err => {
+          cleanup();
+          reject(err);
+        },
+      });
+      signal?.addEventListener("abort", onAbort, {once: true});
+      try {
+        this.worker.postMessage({id, ...payload}, transfer);
+      } catch (error) {
+        this._pending.delete(id);
+        cleanup();
+        reject(error);
+      }
+    });
+  }
+
+  async _spawnAndLoad() {
+    const worker = this._createWorker();
+    this.worker = worker;
+    worker.onmessage = ({data}) => {
+      const entry = this._pending.get(data?.id);
+      if (!entry) return;
+      this._pending.delete(data.id);
+      if (data.ok) entry.resolve(data);
+      else entry.reject(new Error(data.error || "ONNX worker error."));
+    };
+    worker.onerror = event => {
+      const msg = event?.message || "ONNX worker crashed.";
+      this._terminateWorker(new Error(msg));
+    };
+    try {
+      const data = await this._postToWorker({
+        type: "load",
+        base: this.base,
+        provider: this.provider,
+        model: this.model,
+      });
+      this.loadMs = data.result.loadMs;
+      this._loadedResult = data.result;
+      this._hasLoadedOnce = true;
+      return data.result;
+    } catch (error) {
+      this._terminateWorker(error);
+      throw error;
+    }
+  }
+
+  async _ensureWorkerLoaded(signal) {
+    if (signal?.aborted) throw abortErrorFrom(signal);
+    if (this.worker && this._loadedResult) return this._loadedResult;
+    if (!this._hasLoadedOnce && !this._loadPromise) {
+      throw new Error("OnnxPredictor.load() must be called before predict().");
+    }
+    if (!this.worker || !this._loadPromise) {
+      this._loadPromise = this._spawnAndLoad();
+    }
+    if (!signal) return this._loadPromise;
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        const err = abortErrorFrom(signal);
+        this._terminateWorker(err);
+        reject(err);
+      };
+      signal.addEventListener("abort", onAbort, {once: true});
+      this._loadPromise.then(
+        res => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(res);
+        },
+        err => {
+          signal.removeEventListener("abort", onAbort);
+          reject(err);
+        },
+      );
+    });
   }
 
   async load() {
+    if (this.useWorker) {
+      this._terminateWorker(new Error("Reloading ONNX worker."));
+      this._loadPromise = this._spawnAndLoad();
+      return this._loadPromise;
+    }
+
     let meta;
     try {
       meta = await (await fetch(this.base + "model/model_meta.json")).json();
@@ -92,7 +230,7 @@ export class OnnxPredictor {
     ort.env.wasm.numThreads = this.threads || (isolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1);
 
     const file = this.model !== "auto" ? this.model : (meta.onnx?.file ?? "model.onnx");
-    if (this.model === "model.int8.onnx" && !(meta.int8?.top1_agreement >= 0.98)) {
+    if (file === "model.int8.onnx" && !(meta.int8?.top1_agreement >= 0.98)) {
       throw new Error("The int8 model did not pass its parity check. Use the fp32 model.");
     }
     const started = performance.now();
@@ -108,13 +246,39 @@ export class OnnxPredictor {
       calibrated: Boolean(meta.calibrated),
       model: {checkpoint: meta.checkpoint, backbone: meta.backbone, file},
       backend: `In browser · ${used === "wasm" ? `WASM ×${ort.env.wasm.numThreads}` : used}`,
+      loadMs: this.loadMs,
     };
   }
 
-  async predict(samples16k) {
+  async predict(samples16k, signal) {
+    if (signal?.aborted) throw abortErrorFrom(signal);
+    if (this.useWorker) {
+      if (!this.worker || !this._loadedResult) {
+        await this._ensureWorkerLoaded(signal);
+      }
+      const copy = Float32Array.from(samples16k);
+      const data = await this._postToWorker({type: "predict", samples: copy}, [copy.buffer], signal);
+      return data.logits;
+    }
     const input = new this.ort.Tensor("float32", Float32Array.from(samples16k), [1, samples16k.length]);
     const output = await this.session.run({input_values: input});
     return Array.from(output.logits.data);
+  }
+
+  async dispose() {
+    if (this.useWorker) {
+      if (this.worker) {
+        try {
+          await this._postToWorker({type: "dispose"});
+        } catch {
+          // ignore dispose failures
+        }
+        this._terminateWorker();
+      }
+      return;
+    }
+    await this.session?.release?.().catch(() => {});
+    this.session = null;
   }
 }
 

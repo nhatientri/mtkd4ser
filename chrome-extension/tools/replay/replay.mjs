@@ -100,7 +100,7 @@ try {
   const view = await panel.evaluate(() => chrome.runtime.sendMessage({target: "worker", command: "state"}));
   await panel.click("#toggle");
   writeFileSync(join(trackDir, "entries.json"), JSON.stringify({
-    offset, backend: view.model?.backend, model: view.model, chrome: await browser.version(),
+    offset, backend: view.model?.backend, model: view.model, vad: view.vad ?? null, chrome: await browser.version(),
     panelErrors: errors, entries: view.entries}, null, 1));
   console.log(`${view.entries.length} windows → ${join(trackDir, "entries.json")}; panel errors: ${errors.length}`);
 } finally {

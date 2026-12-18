@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {Smoother, softmax, argmax, LABELS} from "../smoothing.js";
-import {Timeline, srtTime} from "../timeline.js";
+import {Timeline, clock, srtTime} from "../timeline.js";
 
 const close = (a, b, eps = 1e-9) => a.every((v, i) => Math.abs(v - b[i]) < eps);
 const ANGER = [0.7, 0.1, 0.1, 0.1];
@@ -94,4 +94,13 @@ test("a result that arrives after a later skipped window keeps its place and its
 test("srtTime matches inference._srt_time", () => {
   assert.equal(srtTime(0), "00:00:00,000");
   assert.equal(srtTime(3723.4567), "01:02:03,457");
+});
+
+test("clock rounds before splitting minutes, so a turn at 59.6 s reads 1:00", () => {
+  assert.equal(clock(59.6), "1:00");
+  assert.equal(clock(119.7), "2:00");
+  assert.equal(clock(61.2), "1:01");
+  assert.equal(clock(0), "0:00");
+  assert.equal(clock(-3), "0:00");
+  assert.equal(clock(Number.NaN), "0:00");
 });

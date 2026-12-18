@@ -33,6 +33,7 @@ import json
 import os
 import sys
 
+from mtkd4ser.cli_sync import SyncFailed, resolve_sync_config, sign_in, sync_result_to_api
 from mtkd4ser.constants import LABELS
 from mtkd4ser.inference import (EmotionPredictor, clock, fixed_segments, load_audio, speech_segments, to_srt,
                                 write_subtitled_video)
@@ -66,7 +67,23 @@ def main(argv=None):
     p.add_argument("--out-dir", default=DEFAULT_OUT_DIR,
                    help="folder for output files given as bare names (default: outputs/ at the repo root)")
     p.add_argument("--no-time-in-subtitles", action="store_true", help="subtitle text without the time range")
+    p.add_argument("--sync-url", default=None,
+                   help="QA backend URL: also send the timeline (never audio) there (fallback: $MTKD_API_URL; --sync-url \"\" turns sync off)")
+    p.add_argument("--email", default=None,
+                   help="agent account for --sync-url (fallback: $MTKD_API_EMAIL). The password comes from "
+                        "$MTKD_API_PASSWORD, or is asked for in a terminal")
+    p.add_argument("--language", choices=["en", "fr", "unknown"], default=None,
+                   help="session language tag for --sync-url (default: unknown)")
+    p.add_argument("--title", default=None, help="session title for metadata sync (default: input basename)")
     a = p.parse_args(argv)
+    # Before the (slow) analysis, so a bad --sync-url, a password prompt or a wrong password shows
+    # up straight away instead of after minutes of work.
+    try:
+        sync_cfg = resolve_sync_config(sync_url=a.sync_url, email=a.email, language=a.language, title=a.title,
+                                       input_path=a.input)
+        sync_token = sign_in(sync_cfg) if sync_cfg else None
+    except SyncFailed as e:
+        sys.exit(f"[sync] {e}\n[sync] Nothing was analysed: fix this, or turn sync off with --sync-url \"\".")
     # HF prints a load report (the classifier "newly initialized") before the checkpoint replaces those weights
     import transformers
     transformers.logging.set_verbosity_error()
@@ -96,6 +113,13 @@ def main(argv=None):
     o = r["overall"]
     mix = ", ".join(f"{l} {o['share_of_speech'][l]:.0%}" for l in sorted(LABELS, key=lambda l: -o["share_of_speech"][l]))
     print(f"\nOverall: {o['emotion']} (mean probability {o['probs'][o['emotion']]:.2f}) · share of speech: {mix}")
+
+    # Synced before the files are written, so a failed write (ffmpeg, a bad path) cannot skip it.
+    try:
+        sync_failed = sync_cfg is not None and not sync_result_to_api(r, sync_cfg, sync_token)
+    except KeyboardInterrupt:  # Ctrl-C during a slow upload: still write the local outputs below
+        print("\n[sync] interrupted: the timeline was not fully synced; writing the local outputs")
+        sync_failed = True
 
     out_dir = os.path.expanduser(a.out_dir)
     if a.subtitles:
@@ -131,6 +155,9 @@ def main(argv=None):
                 sys.exit(f"[video] could not write {a.video_out}: the timeline above (and any .srt/.json/.csv) "
                          f"was saved.\n{e}")
             print(f"[video] {a.video_out} (subtitles {'burned into the picture' if how == 'burned' else 'as a soft track'})")
+
+    if sync_failed:
+        sys.exit("[sync] the timeline was not synced (see the warning above); the local outputs were saved.")
     return r
 
 

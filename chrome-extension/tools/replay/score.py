@@ -88,7 +88,7 @@ def score(track: Path) -> dict:
     gap_ok = abs(100 * (ur_off - ur_rep)) <= TARGET_PP if scored else False
     return {
         "run": {"backend": run.get("backend"), "chrome": run.get("chrome"), "checkpoint_expected": expected,
-                "checkpoint_ran": ran, "checkpoint_match": checkpoint_ok,
+                "checkpoint_ran": ran, "checkpoint_match": checkpoint_ok, "vad": run.get("vad"),
                 "source": truth.get("source"), "panel_errors": len(run.get("panelErrors", []))},
         "clips": len(ids), "clips_with_model_windows": len(scored), "clips_missing": len(ids) - len(scored),
         "UR_offline_all_clips": round(ur_off_all, 4),
