@@ -5,8 +5,8 @@ import inspect
 import json
 from pathlib import Path
 
-from autoresearch import bilingual_control as b022
-from autoresearch.shared_whisper import run_shared_whisper
+from autoresearch.studies import bilingual_control as b022
+from autoresearch.studies.shared_whisper import run_shared_whisper
 
 ark = b022.ark
 TEACHERS = "b024-whisper-targets"

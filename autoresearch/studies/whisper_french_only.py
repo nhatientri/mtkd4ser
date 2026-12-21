@@ -4,8 +4,8 @@ import argparse
 import json
 from pathlib import Path
 
-from autoresearch import whisper_distillation as b024
-from autoresearch import whisper_english_only as b027
+from autoresearch.studies import whisper_distillation as b024
+from autoresearch.studies import whisper_english_only as b027
 
 b022 = b024.b022
 ark = b024.ark

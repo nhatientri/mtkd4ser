@@ -1,6 +1,6 @@
 """Test one bilingual linear classifier against two on frozen Whisper features.
 
-Use python -m autoresearch.shared_whisper build or report from the repo root.
+Use python -m autoresearch.studies.shared_whisper build or report from the repo root.
 """
 
 import argparse

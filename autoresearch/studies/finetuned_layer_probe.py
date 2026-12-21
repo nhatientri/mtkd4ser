@@ -1,8 +1,8 @@
 """A014: linear probes on every hidden state of the locked fine-tuned teachers.
 
 From the repo root:
-    python -m autoresearch.finetuned_layer_probe build     # then ark.py submit/fetch A014_ftLayerProbe
-    python -m autoresearch.finetuned_layer_probe report
+    python -m autoresearch.studies.finetuned_layer_probe build     # then ark.py submit/fetch A014_ftLayerProbe
+    python -m autoresearch.studies.finetuned_layer_probe report
 
 For each fold k (IEMOCAP session k, CaFE fold k) and language, the kernel loads the locked teacher
 (`teachers_v1` for k = 1, `teachers_f{k}` otherwise) and runs every clip on its own (batch 1, so

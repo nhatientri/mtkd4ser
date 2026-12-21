@@ -1,8 +1,8 @@
 """Build and summarize the English A011 block-6 follow-up.
 
-From the repo root, run `python -m autoresearch.a011_block6 build`, then
+From the repo root, run `python -m autoresearch.studies.a011_block6 build`, then
 submit and fetch A011_block6EN and A011_block6EN_f45 with kaggle/ark.py.
-Run `python -m autoresearch.a011_block6 report` once both have been fetched.
+Run `python -m autoresearch.studies.a011_block6 report` once both have been fetched.
 """
 
 import argparse

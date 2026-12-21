@@ -1,6 +1,6 @@
 """Screen single-run exponential weight averaging on the B022 label-only recipe.
 
-Use python -m autoresearch.student_ema build or report from the repository root.
+Use python -m autoresearch.studies.student_ema build or report from the repository root.
 """
 
 import argparse

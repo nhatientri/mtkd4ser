@@ -4,8 +4,8 @@ import argparse
 import json
 from pathlib import Path
 
-from autoresearch import bilingual_control as b022
-from autoresearch import whisper_distillation as b024
+from autoresearch.studies import bilingual_control as b022
+from autoresearch.studies import whisper_distillation as b024
 
 ark = b024.ark
 TARGETS = "b025-oreau-targets"

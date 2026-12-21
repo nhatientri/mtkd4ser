@@ -1,14 +1,14 @@
 """B029: replace B024's French targets on CaFE train clips with one joint CaFE + Oréau Whisper head.
 
-python -m autoresearch.whisper_joint_french {build-targets, preflight, build-students, report}
+python -m autoresearch.studies.whisper_joint_french {build-targets, preflight, build-students, report}
 """
 
 import argparse
 import json
 from pathlib import Path
 
-from autoresearch import oreau_control as b025
-from autoresearch import whisper_distillation as b024
+from autoresearch.studies import oreau_control as b025
+from autoresearch.studies import whisper_distillation as b024
 
 b022 = b024.b022
 ark = b024.ark

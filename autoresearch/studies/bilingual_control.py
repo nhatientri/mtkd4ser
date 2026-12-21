@@ -10,7 +10,7 @@ from autoresearch.kaggle import crossfold
 ark = crossfold.ark
 
 
-RESEARCH = Path(__file__).resolve().parent
+RESEARCH = Path(__file__).resolve().parents[1]
 RUN = "b022"
 FOLDS = (1, 2, 3, 4, 5)
 TEACHER_BATCHES = {"a": (1, 3, 5), "b": (2, 4)}

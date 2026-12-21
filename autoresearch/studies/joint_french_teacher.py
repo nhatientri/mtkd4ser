@@ -4,8 +4,8 @@ import argparse
 import json
 from pathlib import Path
 
-from autoresearch import oreau_control as b025
-from autoresearch import whisper_distillation as b024
+from autoresearch.studies import oreau_control as b025
+from autoresearch.studies import whisper_distillation as b024
 
 ark = b024.ark
 RUN = "a013-french-head"

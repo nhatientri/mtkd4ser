@@ -1,6 +1,6 @@
 """Screen inference changes on previously saved label-only development runs.
 
-Run python -m autoresearch.student_decoding from the repository root.
+Run python -m autoresearch.studies.student_decoding from the repository root.
 """
 
 import csv
@@ -13,7 +13,7 @@ import numpy as np
 from autoresearch.rigor import compare, select_metric
 from mtkd4ser.constants import LANG_IDS, NUM_CLASSES
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 RUNS = ROOT / "autoresearch" / "runs"
 DATA = ROOT / "data"
 

@@ -88,12 +88,10 @@ dashboard/*.tsbuildinfo
 dashboard/vite.config.js
 dashboard/vite.config.d.ts
 
-# Personal write-ups and drafts (kept local, not part of the code)
-Claude outputs/
+# Personal write-ups, thesis, study guides and drafts (kept local, not part of the code)
+local/
 *.docx
 *.pptx
-reports/
-research_notes/
 
 # Test caches
 .pytest_cache/

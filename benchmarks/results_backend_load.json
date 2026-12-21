@@ -1,0 +1,117 @@
+{
+  "generated_at_utc": "2026-12-14T07:24:10.195132+00:00",
+  "server": "uvicorn 1-worker (FastAPI + PostgreSQL 16 Docker, default SQLAlchemy QueuePool 5+10=15)",
+  "baseline": {
+    "ingest_50_seq": {
+      "n": 50,
+      "median_ms": 11.05,
+      "p95_ms": 12.18,
+      "p99_ms": 13.34,
+      "mean_ms": 11.2
+    },
+    "overview_50_seq": {
+      "n": 50,
+      "median_ms": 6.64,
+      "p95_ms": 8.44,
+      "p99_ms": 10.23,
+      "mean_ms": 6.83
+    },
+    "rss_mb": 87.0
+  },
+  "ingest_load": [
+    {
+      "vus": 10,
+      "total_requests": 50,
+      "ok": 50,
+      "errors": 0,
+      "wall_s": 0.295,
+      "throughput_rps": 169.5,
+      "p50_ms": 55.1,
+      "p95_ms": 82.3,
+      "p99_ms": 85.6,
+      "rss_mb": 85.6
+    },
+    {
+      "vus": 25,
+      "total_requests": 125,
+      "ok": 125,
+      "errors": 0,
+      "wall_s": 0.725,
+      "throughput_rps": 172.4,
+      "p50_ms": 128.3,
+      "p95_ms": 206.4,
+      "p99_ms": 243.8,
+      "rss_mb": 87.5
+    },
+    {
+      "vus": 50,
+      "total_requests": 250,
+      "ok": 250,
+      "errors": 0,
+      "wall_s": 1.666,
+      "throughput_rps": 150.1,
+      "p50_ms": 158.5,
+      "p95_ms": 815.1,
+      "p99_ms": 1163.2,
+      "rss_mb": 87.6
+    },
+    {
+      "vus": 100,
+      "total_requests": 500,
+      "ok": 500,
+      "errors": 0,
+      "wall_s": 3.476,
+      "throughput_rps": 143.9,
+      "p50_ms": 389.7,
+      "p95_ms": 1463.4,
+      "p99_ms": 2164.9,
+      "rss_mb": 90.0
+    }
+  ],
+  "overview_load": [
+    {
+      "vus": 10,
+      "total_requests": 50,
+      "ok": 50,
+      "errors": 0,
+      "wall_s": 0.689,
+      "throughput_rps": 72.5,
+      "p50_ms": 79.5,
+      "p95_ms": 310.1,
+      "p99_ms": 382.3,
+      "rss_mb": 89.6
+    },
+    {
+      "vus": 50,
+      "total_requests": 250,
+      "ok": 250,
+      "errors": 0,
+      "wall_s": 3.691,
+      "throughput_rps": 67.7,
+      "p50_ms": 418.5,
+      "p95_ms": 1797.1,
+      "p99_ms": 2127.7,
+      "rss_mb": 87.8
+    }
+  ],
+  "ws_fanout": [
+    {
+      "supervisors": 10,
+      "delivered": 10,
+      "delivery_rate_pct": 100.0,
+      "p50_ms": 25.6,
+      "p95_ms": 25.7,
+      "max_ms": 25.8,
+      "rss_mb": 88.2
+    },
+    {
+      "supervisors": 50,
+      "delivered": 50,
+      "delivery_rate_pct": 100.0,
+      "p50_ms": 47.2,
+      "p95_ms": 47.9,
+      "max_ms": 48.0,
+      "rss_mb": 89.8
+    }
+  ]
+}

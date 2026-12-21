@@ -8,7 +8,7 @@ import numpy as np
 
 from autoresearch.rigor import compare
 
-RUNS = Path(__file__).resolve().parent / "runs"
+RUNS = Path(__file__).resolve().parents[1] / "runs"
 
 
 def load(run, tag, fold):

@@ -28,30 +28,45 @@ An optimized, language-aware **Multi-Teacher Knowledge Distillation (MTKD)** fra
 ## Repository Structure
 
 ```
-mtkd4ser_phase1/
-├── main.py                 # CLI entry point: wires data → teachers → router → model → Trainer
-├── mtkd4ser/               # library code (imported as `from mtkd4ser.<module> import ...`)
-│   ├── config.py           # Config dataclass; every field is a --FLAG; run naming
-│   ├── constants.py        # labels and language ids (single source of truth)
-│   ├── data.py             # IEMOCAP / CaFE / combined loaders, CSV → HF split, waveform preparation, OOF split
-│   ├── models.py           # SERModel wrapper (normalisation + attention mask), checkpoint loading
-│   ├── distill.py          # per-sample KD loss and the 4 routers
-│   ├── teachers.py         # teacher checkpoints, fold/OOF leakage checks, cached train-set teacher logits
-│   ├── pipeline.py         # one Trainer for FT / KD / MTKD
-│   ├── runtime.py          # seeding, device choice, CUDA autocast / sync
-│   ├── checkpoints.py      # checkpoint file format and loading
-│   ├── utils.py            # loader columns, collate (padding + mask), metrics (incl. per-language UR)
-│   └── inference.py        # emotion timeline + subtitles for any video / audio file
-├── summarize_results.py    # compare finished runs (accuracy + efficiency)
-├── predict_video.py        # emotion from a video or audio file (uses mtkd4ser/inference.py)
-├── data_prep/              # one-time dataset preparation (run in this order)
-│   ├── reformat_datasets.py    # raw audio → 16 kHz mono, 4 classes, speaker-independent splits
-│   ├── export_to_hf_dataset.py # CSV splits → Hugging Face Arrow datasets
-│   └── upload_to_hf.py         # push Arrow datasets to a private HF Hub repo
-├── autoresearch/           # Kaggle autoresearch loop: protocol, recipes, ark.py runner, rigor.py
-├── changes/                # CHANGE1.md … CHANGE12.md: change log (design decisions, fixed bugs)
-└── tests/                  # pytest: routing/loss, batching/metrics, teachers, split leakage, offline smoke run
+mtkd4ser/
+├── main.py                      # CLI entry point: wires data → teachers → router → model → Trainer
+├── summarize_results.py         # compare finished runs (accuracy + efficiency)
+├── predict_video.py             # emotion timeline, subtitles & optional QA sync for video / audio
+├── serve_extension.py           # optional local loopback inference server for the Chrome extension
+├── export_extension_model.py    # calibrate + export ONNX student model for in-browser inference
+├── docker-compose.yml           # local PostgreSQL for the QA backend
+├── TECHNICAL_REPORT.md          # system & research technical report
+├── mtkd4ser/                    # core Python library (`from mtkd4ser.<module> import ...`)
+│   ├── config.py                # Config dataclass; every field is a --FLAG; run naming
+│   ├── constants.py             # labels and language ids (single source of truth)
+│   ├── data.py                  # IEMOCAP / CaFE / combined loaders, CSV → HF split, waveform prep, OOF split
+│   ├── models.py                # SERModel wrapper (normalisation + attention mask), FrozenSpeechProbe
+│   ├── mfcc.py                  # MFCC + small CNN from-scratch baseline (`--BACKBONE mfcc-cnn`)
+│   ├── distill.py               # per-sample KD loss and the 4 routers
+│   ├── teachers.py              # teacher checkpoints, fold/OOF leakage checks, cached train-set teacher logits
+│   ├── pipeline.py              # one Trainer for FT / KD / MTKD
+│   ├── runtime.py               # seeding, device choice, CUDA autocast / sync
+│   ├── checkpoints.py           # checkpoint file format and loading
+│   ├── utils.py                 # loader columns, collate (padding + mask), metrics (incl. per-language UR)
+│   ├── inference.py             # emotion timeline + subtitles for any video / audio file
+│   └── cli_sync.py              # CLI upload client for syncing `predict_video.py` timelines to the QA backend
+├── backend/                     # Enterprise QA backend (FastAPI + SQLAlchemy + PostgreSQL + WebSocket alerts)
+├── dashboard/                   # Enterprise QA dashboard (React + Vite + TypeScript + Tailwind)
+├── chrome-extension/            # unpacked MV3 extension (on-device ONNX SER, Silero VAD, 2-way local ASR, sync)
+├── data_prep/                   # one-time dataset preparation (run in this order)
+│   ├── reformat_datasets.py     # raw audio → 16 kHz mono, 4 classes, speaker-independent splits
+│   ├── export_to_hf_dataset.py  # CSV splits → Hugging Face Arrow datasets
+│   └── upload_to_hf.py          # push Arrow datasets to a private HF Hub repo
+├── autoresearch/                # Kaggle autoresearch loop: protocol, recipes, rigor.py, kd_diag.py
+│   ├── kaggle/                  # ark.py & crossfold.py Kaggle runners
+│   ├── studies/                 # standalone experiment build/report scripts
+│   └── reports/                 # saved study reports, experiment_rankings.txt, recognition_hypotheses.txt
+├── benchmarks/                  # reproducible ONNX / backend load benchmarks & thesis figure generators
+├── changes/                     # CHANGE1.md … CHANGE20.md: change log (design decisions, fixed bugs)
+└── tests/                       # pytest: routing/loss, batching/metrics, teachers, split leakage, offline smoke run
 ```
+
+> Local, gitignored directories created during development (`data/`, `checkpoints/`, `outputs/`, `local/`) are intentionally kept out of version control.
 
 Losses (λ = `LAMBDA_KD`, T = `TEMPERATURE`):
 
@@ -182,13 +197,9 @@ python predict_video.py talk.mp4 --srt talk.srt --video-out talk_sub.mp4
 
 ---
 
-## License
-
-This project is licensed under the [MIT License](LICENSE).
-
 ## Chrome extension
 
-The unpacked extension analyzes the audio of the selected Chrome tab and shows a smoothed emotion estimate in a side panel next to the page. It updates about every 2 seconds and keeps a timeline that you can export as CSV or SRT. By default the model runs inside Chrome (onnxruntime-web), so audio never leaves the browser. A local Python server is available as an option in the panel. Design notes: [chrome-extension/DESIGN.md](chrome-extension/DESIGN.md).
+The unpacked extension analyzes the audio of the selected Chrome tab and shows a smoothed emotion estimate in a side panel next to the page. It updates about every 2 seconds, gates speech with Silero VAD v6.3, optionally transcribes both channels locally on-device (`processLocally = true`), and keeps a timeline (plus post-call transcript) that you can export locally or sync to the Enterprise QA backend. By default the model runs inside a Chrome Web Worker (onnxruntime-web), so raw audio never leaves the browser. A local Python server is available as an option in the panel. Design notes: [chrome-extension/DESIGN.md](chrome-extension/DESIGN.md).
 
 1. Prepare the model once. This calibrates the checkpoint on its own dev split and exports it to ONNX. It needs `pip install onnx onnxruntime onnxscript`:
 
@@ -197,11 +208,11 @@ The unpacked extension analyzes the audio of the selected Chrome tab and shows a
    python export_extension_model.py --calibrate --onnx
    ```
 
-2. Copy the browser runtime into the extension (needs Node.js):
+2. Copy the browser runtime and Silero VAD model into the extension (needs Node.js):
 
    ```bash
    cd chrome-extension
-   npm install --no-save onnxruntime-web@1.31.1 && npm run vendor
+   npm install --no-save onnxruntime-web@1.31.1 && npm run vendor && npm run vendor:vad
    ```
 
 3. In Chrome 116 or later, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select the `chrome-extension` folder. After pulling or editing the extension's files, press the reload arrow on its card there. Chrome doesn't pick up a changed manifest (permissions, the keyboard shortcut, how the toolbar click works) until you do.
@@ -211,3 +222,19 @@ The unpacked extension analyzes the audio of the selected Chrome tab and shows a
 Before relying on it, run the manual acceptance check in [chrome-extension/EVALUATION.md](chrome-extension/EVALUATION.md). To use another checkpoint without exporting it, choose **Local Python server** under **Model runs** and start `python serve_extension.py --model /path/to/checkpoint.pth` (add `--extension-id <id from chrome://extensions>` to accept only this extension). Developer check of the in-browser model: open `chrome-extension://<extension id>/selftest.html`.
 
 The model was trained on acted English and French speech. On held-out tests it gets about 65% unweighted recall across four classes, and real web audio will usually do worse. Treat estimates on music, mixed audio, and everyday conversation as exploratory.
+
+---
+
+## Enterprise QA Platform (`backend/` + `dashboard/`)
+
+An optional FastAPI + PostgreSQL backend and React QA dashboard for aggregating emotion metadata, opt-in transcripts, QA reviews, and real-time WebSocket escalation alerts across calls:
+
+- **Backend:** [backend/README.md](backend/README.md) — start PostgreSQL via `docker compose up -d --wait postgres`, then run `uvicorn app.main:app --reload --port 8000` inside `backend/`. Tests: `cd backend && .venv/bin/pytest -q`.
+- **Dashboard:** [dashboard/README.md](dashboard/README.md) — `cd dashboard && npm install && npm run dev` (default `http://localhost:5173`).
+- **Clients:** Chrome extension ("Enterprise Sync" panel) or `predict_video.py --sync-url http://localhost:8000 --email <agent>` (`mtkd4ser/cli_sync.py`).
+
+---
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
