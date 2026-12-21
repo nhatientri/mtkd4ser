@@ -30,6 +30,7 @@ const txPermissionsBtn = $("#tx-permissions");
 const txInstallPackBtn = $("#tx-install-pack");
 const txMicLabel = $("#tx-mic-label");
 const txPackStatus = $("#tx-pack-status");
+const txChannelStatus = $("#tx-channel-status");
 const transcriptCard = $("#transcript-card");
 const transcriptCount = $("#transcript-count");
 const transcriptList = $("#transcript-list");
@@ -121,10 +122,42 @@ function renderNow() {
   if (current?.probs) bars(scores, current.probs);
 }
 
+// One line per channel that is not running during a call, with its reason and the next step,
+// so a refused mic or a missing pack is not silent. "starting" (before the channel's own check)
+// and "disabled" (turned off in the settings) are not shown.
+const sentence = text => String(text).replace(/\.+$/, "");
+function channelNotes(tx) {
+  if (!tx) return [];
+  const notes = [];
+  const {customer, agent} = tx;
+  const restart = "Restart the analysis to transcribe again.";
+  const noPack = locale => `no usable on-device ${locale} speech pack. Check it with Download on-device pack after this call.`;
+  if (customer?.status === "ended") {
+    notes.push(`Customer transcription stopped${customer.error ? ` (${sentence(customer.error)})` : ""}. ${restart}`);
+  } else if (customer?.status === "error") {
+    notes.push(`Customer transcription failed: ${sentence(customer.error || "unknown error")}.`);
+  } else if (customer?.status === "unavailable") {
+    notes.push(`Customer transcription off: ${noPack(customer.locale)}`);
+  }
+  if (agent?.status === "ended") {
+    notes.push(`Agent transcription stopped${agent.error ? ` (${sentence(agent.error)})` : ""}. ${restart}`);
+  } else if (agent?.status === "error") {
+    notes.push(`Agent transcription failed: ${sentence(agent.error || "unknown error")}. `
+      + "If the microphone is the cause, open Mic setup & permissions.");
+  } else if (agent?.status === "unavailable") {
+    notes.push(`Agent transcription off: ${noPack(agent.locale)}`);
+  } else if (agent?.status === "skipped") {
+    notes.push("Agent transcription skipped because the customer channel is not running.");
+  }
+  return notes;
+}
+
 function renderTranscription() {
   const active = view.status === "active";
   const tx = view.transcription;
-  const mode = tx?.mode;
+  // After a call, the mode of the last call would be stale: show the settings instead.
+  // offscreen.js keeps status "active" while finalizing, so the badge shows the call's mode until it ends.
+  const mode = active ? tx?.mode : undefined;
   let badgeText = "SER only";
   let badgeState = "disconnected";
   if (mode === "two-way") {
@@ -142,6 +175,12 @@ function renderTranscription() {
   }
   txModeBadge.textContent = badgeText;
   txModeBadge.dataset.state = badgeState;
+  // No notes once Stop is pressed: channels ending during the drain are expected, not a problem.
+  const notes = active && !view.finalizing ? channelNotes(tx) : [];
+  const channelText = notes.join(" ");
+  txChannelStatus.hidden = notes.length === 0;
+  // Only on change: the line is a live region, so rewriting it on every turn would be read again.
+  if (txChannelStatus.textContent !== channelText) txChannelStatus.textContent = channelText;
   txMicLabel.textContent = txMicDeviceId
     ? `Microphone: ${txMicLabelText || txMicDeviceId}`
     : "Microphone: Default (open Mic setup to choose)";
@@ -187,20 +226,31 @@ function renderTranscription() {
   }));
 }
 
+// The speech packs the current settings need: the customer's, plus the agent's when the mic is on.
+function selectedLocales() {
+  const locales = [txCustomerLocale.value || "en-US"];
+  if (txMicInput.checked && txAgentLocale.value && !locales.includes(txAgentLocale.value)) {
+    locales.push(txAgentLocale.value);
+  }
+  return locales;
+}
+
 async function refreshPackStatus() {
   if (!txEnabledInput.checked) {
     txPackStatus.textContent = "On-device transcription is turned off (SER only).";
     return;
   }
-  const locale = txCustomerLocale.value || "en-US";
-  const status = await probeLocalAsr(locale);
-  if (status === "available") {
-    txPackStatus.textContent = `On-device speech pack ready (${locale}).`;
-  } else if (status === "downloadable" || status === "downloading") {
-    txPackStatus.textContent = `${locale} pack is ${status}. Click Download on-device pack.`;
-  } else {
-    txPackStatus.textContent = `On-device speech pack unavailable for ${locale} (SER-only fallback).`;
-  }
+  const locales = selectedLocales();
+  const statuses = await Promise.all(locales.map(locale => probeLocalAsr(locale)));
+  const lines = locales.map((locale, i) => {
+    const status = statuses[i];
+    if (status === "available") return `On-device speech pack ready (${locale}).`;
+    if (status === "downloadable" || status === "downloading") {
+      return `${locale} pack is ${status}. Click Download on-device pack.`;
+    }
+    return `On-device speech pack unavailable for ${locale} (SER-only fallback).`;
+  });
+  txPackStatus.textContent = lines.join(" ");
 }
 
 async function updateCaptureSource() {
@@ -404,10 +454,7 @@ txInstallPackBtn.addEventListener("click", async () => {
   txInstallPackBtn.disabled = true;
   txPackStatus.textContent = "Downloading on-device speech pack…";
   try {
-    const locales = [txCustomerLocale.value || "en-US"];
-    if (txMicInput.checked && txAgentLocale.value && !locales.includes(txAgentLocale.value)) {
-      locales.push(txAgentLocale.value);
-    }
+    const locales = selectedLocales();
     for (const locale of locales) {
       await installLocalAsr(locale);
     }

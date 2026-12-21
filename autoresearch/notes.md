@@ -929,6 +929,7 @@ Remaining levers need more than a 15-min budget (stronger teachers, patient func
   - No published study found probes the layers of a model fine-tuned for SER (`reports/Middle layers for speech emotion.md`, local).
 - **Tried before:** A011_block6EN (frozen pretrained, block 6 only); A002 (fine-tuned layer sum, one fold). No per-layer probe of a fine-tuned teacher.
 - **Cost:** one GPU kernel. Forward passes over ≈ 4.0k EN + 336 FR train clips and dev, for 5 folds × 2 models (fine-tuned, pretrained), plus CPU logistic regression on 13 × 1536-d features. Estimated 40–60 min on a T4.
+- **Outcome: cancelled before running (2026-12-02).** The headline prediction (fine-tuned L12 > L6) is near-certain: fine-tuning mostly rewrites the top layers, and the teacher head is trained on pooled L12, so a probe on L12 largely re-measures the head. Confirming it would change no decision. The only informative number would be the size of the L6–L12 gap (for a possible 6-layer cut), which is not a planned decision. Script `finetuned_layer_probe.py` kept for reference; no results.
 
 ### B029_jointFR – joint CaFE + Oréau French Whisper targets for the B024 student (written 2026-12-02, before any code)
 

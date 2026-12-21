@@ -168,14 +168,14 @@ installPackBtn.addEventListener("click", async () => {
   packStatus.textContent = `Downloading on-device speech pack for ${locale}…`;
   try {
     await installLocalAsr(locale);
-    setBadge(packBadge, "authenticated", "Available");
-    packStatus.textContent = `On-device speech pack for ${locale} installed and ready.`;
+    await refreshPackStatus().catch(() => {});  // shows "Available" with the installed pack
   } catch (error) {
+    // Keep the failure visible: refreshing here would replace it with "can be downloaded now".
     setBadge(packBadge, "attention", "Failed");
     packStatus.textContent = error?.message || `Could not install ${locale}.`;
+    installPackBtn.disabled = false;  // allow a retry
   } finally {
     checkPackBtn.disabled = false;
-    await refreshPackStatus().catch(() => {});
   }
 });
 

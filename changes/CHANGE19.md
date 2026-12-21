@@ -9,8 +9,8 @@ In `benchmarks/results_asr_in_browser.md`, running the ~1.22 s single-threaded W
 ## What
 
 - **Static `'self'` module Web Worker (`chrome-extension/onnx-worker.js`, `chrome-extension/predictors.js`):**
-  - `onnx-worker.js` is loaded via `chrome.runtime.getURL("onnx-worker.js")` (`type: "module"`, CSP-compliant without `blob:` URLs), sets `ort.env.wasm.proxy = false` and `numThreads = 1`, and handles `load`, zero-copy transferable `predict`, and `dispose` messages.
-  - `OnnxPredictor` defaults to `useWorker = typeof Worker !== "undefined"`, sets `this.loadMs = result.loadMs` (preserving `selftest.js`), preserves `signal.reason` when `signal.reason instanceof Error`, terminates the worker on abort/error so wedged inference cannot stall subsequent calls, and lazily respawns and reloads via `_ensureWorkerLoaded()` on the next `predict()` so cached `browserModel` remains recoverable across sessions.
+  - `onnx-worker.js` is loaded via `chrome.runtime.getURL("onnx-worker.js")` (`type: "module"`, CSP-compliant without `blob:` URLs), sets `ort.env.wasm.proxy = false` and `numThreads = 1`, and handles `load` and zero-copy transferable `predict` messages.
+  - `OnnxPredictor` always runs in the worker (the main-thread path and `dispose` were removed after review), sets `this.loadMs = result.loadMs` (preserving `selftest.js`), preserves `signal.reason` when `signal.reason instanceof Error`, terminates the worker on abort/error so wedged inference cannot stall subsequent calls, and lazily respawns and reloads via `_ensureWorkerLoaded()` on the next `predict()` so cached `browserModel` remains recoverable across sessions.
 
 - **One-time microphone permission & device picker (`chrome-extension/permissions.html`, `chrome-extension/permissions.js`):**
   - Opened from the side panel in a normal extension tab (`chrome.tabs.create`), since MV3 offscreen documents cannot show mic permission prompts.

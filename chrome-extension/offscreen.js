@@ -42,6 +42,8 @@ function setView(next) {
   broadcast({event: "status", view: snapshot()});
 }
 
+// While a session runs, its own fields (transcription, transcripts, vad, timeline) win;
+// `view` only keeps the finished session's copy of them after stop().
 function snapshot() {
   const timeline = session?.timeline;
   return {
@@ -80,7 +82,6 @@ function channelStatusHandler(current, channel) {
     };
     if (current.stopping) return;
     refreshTranscriptionMode(current);
-    view = {...view, transcription: current.transcription};
     broadcast({event: "status", view: snapshot()});
   };
 }
@@ -173,7 +174,7 @@ async function analyse(current, {samples, endFrame, rate}) {
     const nextVad = vadGate.status();
     if (nextVad.mode !== current.vad?.mode || nextVad.fallbackReason !== current.vad?.fallbackReason) {
       current.vad = nextVad;
-      view = {...view, vad: nextVad};
+      broadcast({event: "status", view: snapshot()});  // e.g. a mid-call fallback to the energy gate
     }
     if (!gate.speech) {
       const display = current.smoother.update(null);
@@ -228,17 +229,20 @@ async function start({streamId, tabId, backend = DEFAULT_BACKEND, transcription 
       mode: "ser-only",
       customer: {
         enabled: false,
-        status: txConfig.transcriptionEnabled ? "unavailable" : "disabled",
+        status: txConfig.transcriptionEnabled ? "starting" : "disabled",
         locale: txConfig.customerLocale,
       },
       agent: {
         enabled: false,
-        status: txConfig.transcriptionEnabled && txConfig.micEnabled ? "unavailable" : "disabled",
+        status: txConfig.transcriptionEnabled && txConfig.micEnabled ? "starting" : "disabled",
         locale: txConfig.agentLocale,
       },
     },
   };
   session = current;
+  // Forget the previous call before anything can stop this one: a capture that ends during startup
+  // must not come back carrying the last call's startedAt (sync-panel would take it for that call).
+  view = {status: "idle", finalizing: false, transcripts: []};
   try {
     // 1. Chrome's single-use stream ID expires quickly. Redeem it and restore playback BEFORE
     // loading models, checking ASR, or touching microphone getUserMedia.
@@ -290,9 +294,6 @@ async function start({streamId, tabId, backend = DEFAULT_BACKEND, transcription 
       status: "active",
       finalizing: false,
       startedAt: Date.now(),
-      vad: current.vad,
-      transcription: current.transcription,
-      transcripts: [],
     });
 
     // 4. Start on-device ASR channels in separate isolated try/catch blocks (never call install() here).
@@ -303,7 +304,6 @@ async function start({streamId, tabId, backend = DEFAULT_BACKEND, transcription 
     const onTurn = turn => {
       if (session !== current || current.drained) return;
       current.transcripts.push(turn);
-      view = {...view, transcripts: [...current.transcripts]};
       broadcast({event: "transcript", turn, transcription: current.transcription});
     };
 
@@ -336,11 +336,7 @@ async function start({streamId, tabId, backend = DEFAULT_BACKEND, transcription 
           };
           customerReady = true;
         } else {
-          current.transcription.customer = {
-            enabled: false,
-            status: "unavailable",
-            locale: txConfig.customerLocale,
-          };
+          current.transcription.customer = {enabled: false, status: "unavailable", locale: txConfig.customerLocale};
         }
       } catch (error) {
         current.asrCloneTrack?.stop();
@@ -355,6 +351,10 @@ async function start({streamId, tabId, backend = DEFAULT_BACKEND, transcription 
       }
     }
 
+    // The agent channel only runs next to the customer's: record that it was skipped, not "starting".
+    if (!customerReady && current.transcription.agent.status === "starting") {
+      current.transcription.agent = {enabled: false, status: "skipped", locale: txConfig.agentLocale};
+    }
     if (txConfig.transcriptionEnabled && txConfig.micEnabled && customerReady) {
       try {
         const agentAvail = await checkLocalAsr(txConfig.agentLocale);
@@ -411,17 +411,12 @@ async function start({streamId, tabId, backend = DEFAULT_BACKEND, transcription 
                   error: "Microphone disconnected",
                 };
                 refreshTranscriptionMode(current);
-                view = {...view, transcription: current.transcription};
                 broadcast({event: "status", view: snapshot()});
               }
             });
           }, {once: true});
         } else {
-          current.transcription.agent = {
-            enabled: false,
-            status: "unavailable",
-            locale: txConfig.agentLocale,
-          };
+          current.transcription.agent = {enabled: false, status: "unavailable", locale: txConfig.agentLocale};
         }
       } catch (error) {
         current.micStream?.getTracks().forEach(t => t.stop());
@@ -436,14 +431,10 @@ async function start({streamId, tabId, backend = DEFAULT_BACKEND, transcription 
       }
     }
 
+    // Stop may have been pressed while a channel was starting: do not undo its "finalizing" view.
+    if (session !== current || current.stopping) return snapshot();
     refreshTranscriptionMode(current);
-    setView({
-      ...view,
-      status: "active",
-      finalizing: false,
-      transcription: current.transcription,
-      transcripts: [...current.transcripts],
-    });
+    setView({...view, status: "active", finalizing: false});
   } catch (error) {
     if (session !== current) return snapshot();
     await stop(current);

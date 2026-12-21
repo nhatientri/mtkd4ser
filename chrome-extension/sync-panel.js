@@ -322,10 +322,7 @@ export function createSyncPanel({$, getView, percent}) {
           // already be completed (completing again is harmless) or full (it must not stay "active").
           await syncClient.completeSession(syncSession.id, completionOptions()).catch(() => {});
         }
-        endedCaptureStartedAt = syncSession.captureStartedAt;
-        clearPendingTurns();
-        syncSession = null;
-        saveSyncSession();
+        endCaptureSync();
         syncProblem = {badge: "attention", note: `The server stopped this call's sync: ${error.message}`};
         renderSync();
         return false;
@@ -388,6 +385,14 @@ export function createSyncPanel({$, getView, percent}) {
     return true;
   }
 
+  /** End this capture's sync for good: it is never synced again and its pending data is dropped. */
+  function endCaptureSync() {
+    endedCaptureStartedAt = syncSession.captureStartedAt;
+    clearPendingTurns();
+    syncSession = null;
+    saveSyncSession();
+  }
+
   /** Complete the server session; kept for a retry when the server is unreachable. */
   async function finishSyncSession() {
     // This capture's sync is over (also when it ends mid-call): it is never synced again.
@@ -401,9 +406,7 @@ export function createSyncPanel({$, getView, percent}) {
       if (error.retryable || error.status === 401) return false;
       // 403/404: the session is gone or not ours, so there is nothing left to complete.
     }
-    clearPendingTurns();
-    syncSession = null;
-    saveSyncSession();
+    endCaptureSync();
     clearSyncAlert();  // the alert belonged to the call that just ended
     // A typed title named that call: the next one gets its own (its start time, unless typed again).
     syncTitleInput.value = "";
@@ -451,6 +454,8 @@ export function createSyncPanel({$, getView, percent}) {
     if (!syncClient.token) return renderSync();
     if (!(await checkSyncAccess())) return;
     const view = getView();
+    // An error with no startedAt is ambiguous (a failed start, or a live call whose offscreen page
+    // did not answer): wait for a real snapshot rather than ending a pending call's session.
     if (!Number.isFinite(view.startedAt) && (view.status === "active" || view.error)) return;
 
     reserveCurrentCall();
@@ -465,10 +470,7 @@ export function createSyncPanel({$, getView, percent}) {
           syncProblem = null;
         } catch (error) {
           if (!error.retryable && error.status !== 401) {
-            endedCaptureStartedAt = syncSession.captureStartedAt;
-            clearPendingTurns();
-            syncSession = null;
-            saveSyncSession();
+            endCaptureSync();
           }
           return noteSyncError(error);
         }
@@ -701,10 +703,7 @@ export function createSyncPanel({$, getView, percent}) {
         syncProblem = {badge: "attention", note: "Pending call changed in another panel. Nothing was discarded."};
         return renderSync();
       }
-      endedCaptureStartedAt = syncSession.captureStartedAt;
-      clearPendingTurns();
-      syncSession = null;
-      saveSyncSession();
+      endCaptureSync();
       syncProblem = {badge: "attention", note: "Pending sync discarded. Check Call Sessions for an open call."};
       renderSync();
     });
@@ -747,6 +746,7 @@ export function createSyncPanel({$, getView, percent}) {
       syncProblem = {badge: "attention", note: "Enter email and password."};
       return;
     }
+    syncPasswordInput.value = "";  // never leave a typed password in the panel, even if login fails
     renderSync();
     syncAuthBtn.textContent = "Logging in…";
     try {
@@ -754,7 +754,6 @@ export function createSyncPanel({$, getView, percent}) {
       // Keep the new token private until the shared pending call has been checked.
       const loginClient = new EnterpriseSyncClient({baseUrl: syncClient.baseUrl});
       const {token, user} = await loginClient.login(email, password);
-      syncPasswordInput.value = "";
       if (user?.role !== "agent") {
         syncProblem = {badge: "attention", note: `${email} is a ${user?.role ?? "non-agent"} account: `
           + "only agent accounts can record calls. Log in with an agent account."};

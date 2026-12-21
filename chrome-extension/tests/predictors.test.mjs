@@ -39,7 +39,7 @@ test("predict maps busy, server-side no-speech and disconnects", async () => {
     /disconnected/);
 });
 
-test("OnnxPredictor worker path loads, transfers samples, and matches direct logits", async () => {
+test("OnnxPredictor worker path loads, transfers samples, and returns the worker's logits", async () => {
   const workers = [];
   class FakeWorker {
     constructor() {
@@ -80,7 +80,6 @@ test("OnnxPredictor worker path loads, transfers samples, and matches direct log
 
   const predictor = new OnnxPredictor({
     base: "chrome-extension://ext/",
-    useWorker: true,
     workerFactory: () => new FakeWorker(),
   });
   const info = await predictor.load();
@@ -141,7 +140,6 @@ test("OnnxPredictor preserves signal.reason Error on abort and lazily respawns w
   }
 
   const predictor = new OnnxPredictor({
-    useWorker: true,
     workerFactory: () => new FakeWorker(),
   });
   await predictor.load();

@@ -7,10 +7,14 @@ export const DEFAULT_SYNC_URL = "http://localhost:8000";
 // A request still unanswered after this is treated as offline (and retried), so a half-open
 // connection (laptop asleep, Wi-Fi change) cannot hold up the sync queue for minutes.
 const REQUEST_TIMEOUT_MS = 15_000;
-// The backend refuses larger batches (backend/app/schemas.py EventsBatchIn / TranscriptBatchIn).
+// Batch caps. Events: the backend's own limit (backend/app/schemas.py EventsBatchIn). Transcripts:
+// half of TranscriptBatchIn's 500, as a margin; MAX_TRANSCRIPT_BATCH_BYTES keeps long turns under
+// the server's 2 MB body limit.
 export const MAX_EVENTS_PER_BATCH = 2000;
 export const MAX_TRANSCRIPTS_PER_BATCH = 250;
 export const MAX_TRANSCRIPT_BATCH_BYTES = 900_000;
+// The longest call the server accepts (backend/app/schemas.py Seconds, 24 h).
+const MAX_DURATION_S = 86_400;
 // backend/app/schemas.py TranscriptTurnIn.text max_length: a longer turn is cut, not refused (a 422
 // would drop the whole turn).
 export const MAX_TURN_TEXT_CHARS = 4000;
@@ -347,8 +351,9 @@ export class EnterpriseSyncClient {
   /** End the session. Sends optional finite duration_s / speech_s when provided. */
   async completeSession(sessionId, {durationS, speechS} = {}) {
     const body = {};
-    if (Number.isFinite(durationS) && durationS >= 0) body.duration_s = durationS;
-    if (Number.isFinite(speechS) && speechS >= 0) body.speech_s = speechS;
+    // The server refuses durations over 24 h (schemas.py Seconds) and the session would stay active.
+    if (Number.isFinite(durationS) && durationS >= 0) body.duration_s = Math.min(durationS, MAX_DURATION_S);
+    if (Number.isFinite(speechS) && speechS >= 0) body.speech_s = Math.min(speechS, MAX_DURATION_S);
     return this._request(`/api/sessions/${encodeURIComponent(sessionId)}/complete`, {method: "POST", body});
   }
 }

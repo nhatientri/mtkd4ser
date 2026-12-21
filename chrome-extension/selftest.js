@@ -35,12 +35,11 @@ async function trial(config, fixtures) {
 
 const fixtures = await (await fetch("model/fixtures.json")).json();
 log(`crossOriginIsolated: ${crossOriginIsolated} · cores: ${navigator.hardwareConcurrency} · WebGPU: ${Boolean(navigator.gpu)}`);
-// One configuration per page load: onnxruntime-web initialises WASM (thread count included) once
-// per page. e.g. selftest.html?provider=wasm&threads=4&model=model.int8.onnx
+// One configuration per page load (the worker always runs single-threaded WASM).
+// e.g. selftest.html?provider=wasm&model=model.int8.onnx
 const params = new URLSearchParams(location.search);
 const configs = [{
   provider: params.get("provider") ?? "wasm",
-  threads: Number(params.get("threads") ?? 0),
   model: params.get("model") ?? "auto",
 }];
 const results = [];

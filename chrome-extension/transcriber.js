@@ -4,13 +4,6 @@
 
 export const SUPPORTED_ASR_LOCALES = ["en-US", "en-GB", "fr-FR", "vi-VN"];
 
-export const ASR_LOCALE_LABELS = {
-  "en-US": "English (US)",
-  "en-GB": "English (UK)",
-  "fr-FR": "French (FR)",
-  "vi-VN": "Vietnamese (VN)",
-};
-
 export function getSpeechRecognitionCtor() {
   return globalThis.SpeechRecognition ?? null;
 }
@@ -68,7 +61,6 @@ export class ChannelTranscriber {
     this.started = false;
     this.ended = false;
     this.recognition = null;
-    this.track = null;
     this._pending = new Map();
     this._seq = 0;
     this._endWaiters = [];
@@ -191,7 +183,6 @@ export class ChannelTranscriber {
     };
 
     this.recognition = recognition;
-    this.track = track;
     this.started = true;
     this.ended = false;
     try {
@@ -200,7 +191,6 @@ export class ChannelTranscriber {
       this.started = false;
       this.ended = true;
       this.recognition = null;
-      this.track = null;
       throw error;
     }
     return true;
@@ -213,7 +203,6 @@ export class ChannelTranscriber {
         this.ended = true;
         this._commitProvisional();
         this.recognition = null;
-        this.track = null;
         return;
       }
       const waitForEnd = new Promise(resolve => {
@@ -238,7 +227,6 @@ export class ChannelTranscriber {
       this._resolveEndWaiters();
       this._commitProvisional();
       this.recognition = null;
-      this.track = null;
     })();
     return this._drainPromise;
   }

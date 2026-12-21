@@ -71,8 +71,8 @@ def _session_id_by_key(db: Session, user: User, client_key: str | None) -> str |
 
 
 def _ensure_session_access(sess: CallSession | None, user: User) -> CallSession:
-    """Who may read a session: agents their own, QA and admins all. Each write rule is stated in
-    its endpoint (ingest_events, complete_session)."""
+    """Who may read a session: agents their own, QA and admins all. Write rules:
+    `_session_for_recording` (adding windows or transcripts) and complete_session."""
     if not sess:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
     if user.role == "agent" and sess.agent_id != user.id:
@@ -85,6 +85,20 @@ def _lock_session(db: Session, session_id: str) -> CallSession | None:
     after another instead of overwriting each other's recomputed metrics. SQLite ignores the lock;
     it is only used by the (sequential) tests."""
     return db.scalar(select(CallSession).where(CallSession.id == session_id).with_for_update())
+
+
+def _session_for_recording(db: Session, session_id: str, user: User, what: str) -> CallSession:
+    """Lock an active session that `user` recorded, before adding `what` ("windows", "transcripts").
+
+    Only the recording agent may add data, not even an admin: it would look like the agent's own
+    recording (and an agent later promoted no longer records calls)."""
+    sess = _ensure_session_access(_lock_session(db, session_id), user)
+    if user.role != "agent" or sess.agent_id != user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail=f"Only the agent who recorded this call can add {what} to it")
+    if sess.status != "active":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Session is already completed")
+    return sess
 
 
 @router.post("", response_model=SessionSummaryOut, status_code=status.HTTP_201_CREATED)
@@ -241,14 +255,7 @@ def ingest_events(
     never blocks the event loop that serves the WebSocket alerts. Windows already stored (same
     start_s and end_s) are skipped, so a client can safely retry a batch.
     """
-    sess = _ensure_session_access(_lock_session(db, session_id), user)
-    if user.role != "agent" or sess.agent_id != user.id:
-        # Only the recording agent, not even an admin: windows and alerts would look like the
-        # agent's own recording (and an agent later promoted no longer records calls).
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail="Only the agent who recorded this call can add windows to it")
-    if sess.status != "active":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Session is already completed")
+    sess = _session_for_recording(db, session_id, user, "windows")
 
     existing = list(db.scalars(select(EmotionEvent).where(EmotionEvent.session_id == sess.id)).all())
     new_events, duplicates = _build_new_events(sess.id, existing, body.events)
@@ -366,14 +373,7 @@ def ingest_transcripts(
     Idempotent on `client_turn_id` within the session. Does not alter emotion events,
     session metrics, or alert state.
     """
-    sess = _ensure_session_access(_lock_session(db, session_id), user)
-    if user.role != "agent" or sess.agent_id != user.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the agent who recorded this call can add transcripts to it",
-        )
-    if sess.status != "active":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Session is already completed")
+    sess = _session_for_recording(db, session_id, user, "transcripts")
 
     existing_ids = set(
         db.scalars(select(TranscriptTurn.client_turn_id).where(TranscriptTurn.session_id == sess.id)).all()

@@ -18,7 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 # The backend refuses larger batches (backend/app/schemas.py EventsBatchIn).
@@ -45,7 +45,7 @@ _urlopen = urllib.request.build_opener(_RefuseRedirects()).open
 class SyncConfig:
     sync_url: str
     email: str
-    password: str
+    password: str = field(repr=False)  # kept out of repr() (logs, debug prints)
     language: str
     title: str
 

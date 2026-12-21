@@ -67,19 +67,17 @@ export class ServerPredictor {
 
 // In-browser inference with onnxruntime-web (vendored by `npm run vendor`) on the model written by
 // `python export_extension_model.py --onnx --int8`. No network access at all.
-// By default runs inside a static `'self'` module Web Worker (`onnx-worker.js`, proxy = false,
+// Always runs inside a static `'self'` module Web Worker (`onnx-worker.js`, proxy = false,
 // numThreads = 1) so SpeechRecognition callbacks in offscreen.js are never stalled by ~1.2 s
 // inference runs without requiring COOP/COEP headers.
 export class OnnxPredictor {
   constructor({
     base = globalThis.chrome?.runtime?.getURL?.("") ?? "./",
     provider = "wasm",
-    threads = 1,
     model = "auto",
-    useWorker = typeof Worker !== "undefined",
     workerFactory = null,
   } = {}) {
-    Object.assign(this, {base, provider, threads, model, useWorker, workerFactory});
+    Object.assign(this, {base, provider, model, workerFactory});
     this.worker = null;
     this._nextId = 0;
     this._pending = new Map();
@@ -209,76 +207,17 @@ export class OnnxPredictor {
   }
 
   async load() {
-    if (this.useWorker) {
-      this._terminateWorker(new Error("Reloading ONNX worker."));
-      this._loadPromise = this._spawnAndLoad();
-      return this._loadPromise;
-    }
-
-    let meta;
-    try {
-      meta = await (await fetch(this.base + "model/model_meta.json")).json();
-    } catch {
-      throw new Error("No in-browser model. Run: python export_extension_model.py --onnx --int8");
-    }
-    const ort = await import(this.base + "vendor/ort.all.min.mjs").catch(() => {
-      throw new Error("onnxruntime-web is missing. In chrome-extension/, run: npm install --no-save "
-        + "onnxruntime-web@1.31.1 && npm run vendor");
-    });
-    ort.env.wasm.wasmPaths = this.base + "vendor/";
-    const isolated = globalThis.crossOriginIsolated === true;
-    ort.env.wasm.numThreads = this.threads || (isolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1);
-
-    const file = this.model !== "auto" ? this.model : (meta.onnx?.file ?? "model.onnx");
-    if (file === "model.int8.onnx" && !(meta.int8?.top1_agreement >= 0.98)) {
-      throw new Error("The int8 model did not pass its parity check. Use the fp32 model.");
-    }
-    const started = performance.now();
-    this.session = await ort.InferenceSession.create(this.base + "model/" + file,
-      {executionProviders: [this.provider]});
-    this.ort = ort;
-    this.loadMs = performance.now() - started;
-    const used = this.provider;
-    return {
-      labels: meta.labels,
-      temperature: meta.temperature ?? 1,
-      threshold: meta.threshold ?? 0,
-      calibrated: Boolean(meta.calibrated),
-      model: {checkpoint: meta.checkpoint, backbone: meta.backbone, file},
-      backend: `In browser · ${used === "wasm" ? `WASM ×${ort.env.wasm.numThreads}` : used}`,
-      loadMs: this.loadMs,
-    };
+    this._terminateWorker(new Error("Reloading ONNX worker."));
+    this._loadPromise = this._spawnAndLoad();
+    return this._loadPromise;
   }
 
   async predict(samples16k, signal) {
     if (signal?.aborted) throw abortErrorFrom(signal);
-    if (this.useWorker) {
-      if (!this.worker || !this._loadedResult) {
-        await this._ensureWorkerLoaded(signal);
-      }
-      const copy = Float32Array.from(samples16k);
-      const data = await this._postToWorker({type: "predict", samples: copy}, [copy.buffer], signal);
-      return data.logits;
-    }
-    const input = new this.ort.Tensor("float32", Float32Array.from(samples16k), [1, samples16k.length]);
-    const output = await this.session.run({input_values: input});
-    return Array.from(output.logits.data);
-  }
-
-  async dispose() {
-    if (this.useWorker) {
-      if (this.worker) {
-        try {
-          await this._postToWorker({type: "dispose"});
-        } catch {
-          // ignore dispose failures
-        }
-        this._terminateWorker();
-      }
-      return;
-    }
-    await this.session?.release?.().catch(() => {});
-    this.session = null;
+    await this._ensureWorkerLoaded(signal);
+    const copy = Float32Array.from(samples16k);
+    const data = await this._postToWorker({type: "predict", samples: copy}, [copy.buffer], signal);
+    return data.logits;
   }
 }
 

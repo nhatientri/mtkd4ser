@@ -73,14 +73,6 @@ async function handlePredict({samples}) {
   return Array.from(output.logits.data);
 }
 
-async function handleDispose() {
-  if (session) {
-    await session.release?.().catch(() => {});
-    session = null;
-  }
-  return true;
-}
-
 self.onmessage = async ({data}) => {
   const {id, type} = data ?? {};
   try {
@@ -90,9 +82,6 @@ self.onmessage = async ({data}) => {
     } else if (type === "predict") {
       const logits = await handlePredict(data);
       self.postMessage({id, ok: true, logits});
-    } else if (type === "dispose") {
-      await handleDispose();
-      self.postMessage({id, ok: true});
     } else {
       throw new Error(`Unknown worker message type: ${type}`);
     }

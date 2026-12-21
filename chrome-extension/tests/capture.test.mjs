@@ -429,6 +429,8 @@ test("unavailable or downloadable local ASR fails closed to ser-only without ope
   });
   assert.equal(started.status, "active");
   assert.equal(started.transcription.mode, "ser-only");
+  assert.equal(started.transcription.customer.status, "unavailable");
+  assert.equal(started.transcription.agent.status, "skipped");
   assert.equal(ctx.order.includes("mic-getUserMedia"), false);
   assert.equal(ctx.recognitions.length, 0);
   await ctx.send("stop");
@@ -472,4 +474,40 @@ test("a recognition Chrome ends on its own is shown as ended, and Stop's drain d
   assert.ok(stopped.durationS < 1, `durationS ${stopped.durationS} includes the drain wait`);
   const agentTurn = stopped.transcripts.find(turn => turn.speaker === "agent");
   assert.ok(agentTurn.endMs <= stopped.durationS * 1000 + 1);
+});
+
+test("a capture that ends during startup does not inherit the previous call's startedAt", async t => {
+  const {send} = setupOffscreenMocks(t);
+  let endDuringLoad = false;
+  let tabTrack;
+  const realGum = navigator.mediaDevices.getUserMedia;
+  navigator.mediaDevices.getUserMedia = async options => {
+    const stream = await realGum(options);
+    tabTrack = stream.getAudioTracks()[0];
+    return stream;
+  };
+  t.mock.method(OnnxPredictor.prototype, "load", async () => ({threshold: 0}));
+  const BaseContext = globalThis.AudioContext;
+  Object.defineProperty(globalThis, "AudioContext", {configurable: true, value: class extends BaseContext {
+    audioWorklet = {addModule: async () => {
+      if (!endDuringLoad) return;
+      // The captured tab closes while the capture is still starting.
+      tabTrack.dispatchEvent(new Event("ended"));
+      await sleep(10);
+    }};
+  }});
+  await import("../offscreen.js?startupstop=1");
+
+  const first = await send("start", {streamId: "capture-id", tabId: 1});
+  assert.equal(first.status, "active", first.error);
+  const firstStartedAt = first.startedAt;
+  assert.ok(Number.isFinite(firstStartedAt));
+  const firstStopped = await send("stop");
+  assert.equal(firstStopped.startedAt, firstStartedAt);
+
+  endDuringLoad = true;
+  const second = await send("start", {streamId: "capture-id", tabId: 2});
+  assert.notEqual(second.status, "active");
+  assert.equal(second.startedAt, undefined);
+  assert.equal((await send("state")).startedAt, undefined);
 });
