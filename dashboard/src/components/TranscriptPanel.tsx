@@ -2,16 +2,26 @@ import { useEffect, useRef, useState } from "react";
 import { Download, MessageSquare, Search, X } from "lucide-react";
 import { EmotionBadge } from "./EmotionBadge";
 import { ErrorBanner } from "./ErrorBanner";
-import { MAX_PAGE_SIZE, PAGE_SIZE, getSessionTranscripts } from "../lib/api";
-import { errorMessage, formatDuration, formatPercent } from "../lib/format";
+import { MAX_PAGE_SIZE, PAGE_SIZE, appendNew, getSessionTranscripts, saveBlob } from "../lib/api";
+import { errorMessage, formatDuration, formatPercent, startLabel } from "../lib/format";
 import { useLatestRequest } from "../lib/useLatestRequest";
-import type { SessionDetailOut, SpeakerRole, TranscriptTurnOut } from "../types/api";
+import type { SessionDetailOut, SpeakerRole, TranscriptEmotionNote, TranscriptTurnOut } from "../types/api";
 
 interface TranscriptPanelProps {
   session: SessionDetailOut;
+  /** Goes up each time the user refreshes the page. */
+  refreshes: number;
 }
 
 type SpeakerFilter = "" | SpeakerRole;
+
+/** Why a customer turn has no emotion, on screen and in the export. */
+const NOTE_LABEL: Record<TranscriptEmotionNote, string | null> = {
+  agent_channel: null,
+  non_ser_locale: "Locale unsupported for SER",
+  no_speech_window: "No emotion reading",
+};
+const noteLabel = (turn: TranscriptTurnOut) => (turn.emotion_note ? NOTE_LABEL[turn.emotion_note] : null);
 
 function formatExportLine(turn: TranscriptTurnOut): string {
   const ts = `~${formatDuration(turn.start_ms / 1000)}`;
@@ -24,10 +34,9 @@ function formatExportLine(turn: TranscriptTurnOut): string {
       tags.push(`~${turn.emotion}${conf}`);
     } else if (turn.emotion_state === "uncertain") {
       tags.push("Uncertain");
-    } else if (turn.emotion_note === "non_ser_locale") {
-      tags.push("Locale unsupported for SER");
-    } else if (turn.emotion_note === "no_speech_window") {
-      tags.push("No emotion reading");
+    } else {
+      const note = noteLabel(turn);
+      if (note) tags.push(note);
     }
   }
   if (!turn.is_final) {
@@ -36,18 +45,14 @@ function formatExportLine(turn: TranscriptTurnOut): string {
   return `[${ts}] ${who} [${tags.join(" · ")}]: ${turn.text}`;
 }
 
-function mergeTurns(existing: TranscriptTurnOut[], incoming: TranscriptTurnOut[]): TranscriptTurnOut[] {
-  const seen = new Set(existing.map((t) => t.id));
-  return [...existing, ...incoming.filter((t) => !seen.has(t.id))];
-}
-
-export function TranscriptPanel({ session }: TranscriptPanelProps) {
+export function TranscriptPanel({ session, refreshes }: TranscriptPanelProps) {
   const [turns, setTurns] = useState<TranscriptTurnOut[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [moreError, setMoreError] = useState<string | null>(null); // shown next to its button
   const [exportError, setExportError] = useState<string | null>(null);
 
   const [speaker, setSpeaker] = useState<SpeakerFilter>("");
@@ -55,23 +60,20 @@ export function TranscriptPanel({ session }: TranscriptPanelProps) {
   const [debouncedQuery, setDebouncedQuery] = useState("");
 
   const beginRequest = useLatestRequest();
-  const mountedRef = useRef(true);
+  const [retries, setRetries] = useState(0);
+  const reloads = refreshes + retries; // goes up when the user asks for a reload, here or on the page
+  const [refreshing, setRefreshing] = useState(false); // a quiet reload is under way
   const turnsRef = useRef<TranscriptTurnOut[]>(turns);
   turnsRef.current = turns;
 
+  // What the loaded turns answer to; null until a load succeeds (the parent keys this panel by session).
   const committedRef = useRef<{
-    sessionId: string;
     count: number;
+    status: SessionDetailOut["status"];
+    reloads: number;
     speaker: SpeakerFilter;
     q: string;
   } | null>(null);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   useEffect(() => {
     const trimmed = searchInput.trim();
@@ -84,28 +86,34 @@ export function TranscriptPanel({ session }: TranscriptPanelProps) {
     return () => window.clearTimeout(timer);
   }, [searchInput, debouncedQuery]);
 
-  // Fetch on mount, when filters change, or when the live poll observes new transcripts.
-  // Re-renders from the 5 s session poll with unchanged transcript_count do not re-fetch.
+  // Fetch on mount, on Retry or Refresh, when filters change, when the live poll observes new turns,
+  // and when the call ends: emotions are aligned at read time, so a turn loaded before its last
+  // window arrived is out of date. Other re-renders from the 5 s session poll do not re-fetch.
   // committedRef is only recorded after a request finishes as isLatest(), so React StrictMode's
   // simulated unmount/remount never skips the second mount's fetch.
   useEffect(() => {
     const committed = committedRef.current;
-    const needsInitialOrSession = committed === null || committed.sessionId !== session.id;
     const filtersChanged =
       committed !== null && (committed.speaker !== speaker || committed.q !== debouncedQuery);
-    const countIncreased = committed !== null && session.transcript_count > committed.count;
+    const outOfDate =
+      committed !== null &&
+      (session.transcript_count > committed.count ||
+        session.status !== committed.status ||
+        reloads !== committed.reloads);
 
-    if (!needsInitialOrSession && !filtersChanged && !countIncreased) {
+    if (committed !== null && !filtersChanged && !outOfDate) {
       return;
     }
 
     const isLatest = beginRequest();
-    const quietRefresh = !needsInitialOrSession && !filtersChanged && countIncreased;
+    const quietRefresh = committed !== null && !filtersChanged;
+    setRefreshing(quietRefresh);
     if (!quietRefresh) {
       committedRef.current = null;
       setLoading(true);
     }
     setError(null);
+    setMoreError(null);
 
     const fetchInitialOrRefreshed = async () => {
       try {
@@ -117,13 +125,13 @@ export function TranscriptPanel({ session }: TranscriptPanelProps) {
         while (offset < targetLoaded) {
           const pageLimit = Math.min(MAX_PAGE_SIZE, Math.max(PAGE_SIZE, targetLoaded - offset));
           const res = await getSessionTranscripts(session.id, {
-            speaker: speaker || undefined,
-            q: debouncedQuery || undefined,
+            speaker,
+            q: debouncedQuery,
             limit: pageLimit,
             offset,
           });
           if (!isLatest()) return;
-          collected = mergeTurns(collected, res.turns);
+          collected = appendNew(collected, res.turns);
           latestTotal = res.total;
           if (res.turns.length < pageLimit || collected.length >= res.total) {
             break;
@@ -131,16 +139,15 @@ export function TranscriptPanel({ session }: TranscriptPanelProps) {
           offset += res.turns.length;
         }
 
-        if (isLatest()) {
-          committedRef.current = {
-            sessionId: session.id,
-            count: session.transcript_count,
-            speaker,
-            q: debouncedQuery,
-          };
-          setTurns(collected);
-          setTotal(latestTotal);
-        }
+        committedRef.current = {
+          count: session.transcript_count,
+          status: session.status,
+          reloads,
+          speaker,
+          q: debouncedQuery,
+        };
+        setTurns(collected);
+        setTotal(latestTotal);
       } catch (err) {
         if (isLatest()) {
           if (!quietRefresh) {
@@ -153,31 +160,32 @@ export function TranscriptPanel({ session }: TranscriptPanelProps) {
         if (isLatest()) {
           setLoading(false);
           setLoadingMore(false);
+          setRefreshing(false);
         }
       }
     };
 
     void fetchInitialOrRefreshed();
-  }, [session.id, session.transcript_count, speaker, debouncedQuery, beginRequest]);
+  }, [session.id, session.transcript_count, session.status, reloads, speaker, debouncedQuery, beginRequest]);
 
   const handleLoadMore = async () => {
     const isLatest = beginRequest();
     setLoadingMore(true);
-    setError(null);
+    setMoreError(null);
     try {
       const res = await getSessionTranscripts(session.id, {
-        speaker: speaker || undefined,
-        q: debouncedQuery || undefined,
+        speaker,
+        q: debouncedQuery,
         limit: PAGE_SIZE,
         offset: turns.length,
       });
       if (isLatest()) {
-        setTurns((prev) => mergeTurns(prev, res.turns));
+        setTurns((prev) => appendNew(prev, res.turns));
         setTotal(res.total);
       }
     } catch (err) {
       if (isLatest()) {
-        setError(errorMessage(err, "Failed to load more transcript turns"));
+        setMoreError(errorMessage(err, "Failed to load more transcript turns"));
       }
     } finally {
       if (isLatest()) {
@@ -189,31 +197,28 @@ export function TranscriptPanel({ session }: TranscriptPanelProps) {
   const handleExportTxt = async () => {
     setExporting(true);
     setExportError(null);
-    const activeSpeaker = speaker;
-    const activeQuery = debouncedQuery;
     try {
-      let allTurns = [...turns];
+      let allTurns = turns;
       let expectedTotal = total;
 
       while (allTurns.length < expectedTotal) {
         const res = await getSessionTranscripts(session.id, {
-          speaker: activeSpeaker || undefined,
-          q: activeQuery || undefined,
+          speaker,
+          q: debouncedQuery,
           limit: MAX_PAGE_SIZE,
           offset: allTurns.length,
         });
         expectedTotal = res.total;
-        if (res.turns.length === 0) break;
         const prevLen = allTurns.length;
-        allTurns = mergeTurns(allTurns, res.turns);
+        allTurns = appendNew(allTurns, res.turns);
         if (allTurns.length === prevLen) break;
       }
 
       const header = [
         `Session: ${session.title} (${session.id})`,
         `Agent: ${session.agent_name || session.agent_id}`,
-        `Started: ${new Date(session.started_at).toLocaleString()}`,
-        `Filters: speaker=${activeSpeaker || "all"}, query=${activeQuery || "(none)"}`,
+        `${startLabel(session)}: ${new Date(session.started_at).toLocaleString()}`,
+        `Filters: speaker=${speaker || "all"}, query=${debouncedQuery || "(none)"}`,
         "Note: Timestamps (~mm:ss) and customer emotion attributions are approximate read-time alignments.",
         "",
       ];
@@ -221,23 +226,11 @@ export function TranscriptPanel({ session }: TranscriptPanelProps) {
       const blob = new Blob([[...header, ...body].join("\n")], {
         type: "text/plain;charset=utf-8",
       });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `session-${session.id}-transcript.txt`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      // Delay revocation slightly so browsers like Safari/Firefox finish starting the download.
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      saveBlob(blob, `session-${session.id}-transcript.txt`);
     } catch (err) {
-      if (mountedRef.current) {
-        setExportError(errorMessage(err, "Failed to export transcript"));
-      }
+      setExportError(errorMessage(err, "Failed to export transcript"));
     } finally {
-      if (mountedRef.current) {
-        setExporting(false);
-      }
+      setExporting(false);
     }
   };
 
@@ -366,7 +359,11 @@ export function TranscriptPanel({ session }: TranscriptPanelProps) {
       </div>
 
       <div className="p-5 space-y-4">
-        {error && <ErrorBanner>{error}</ErrorBanner>}
+        {error && (
+          <ErrorBanner onRetry={() => setRetries((n) => n + 1)}>
+            {error}
+          </ErrorBanner>
+        )}
         {exportError && <ErrorBanner>{exportError}</ErrorBanner>}
 
         {loading ? (
@@ -400,14 +397,14 @@ export function TranscriptPanel({ session }: TranscriptPanelProps) {
                         </span>
                         <span
                           className={`font-mono text-[11px] ${
-                            isCustomer ? "text-slate-500" : "text-indigo-600/80"
+                            isCustomer ? "text-slate-500" : "text-indigo-700"
                           }`}
                         >
                           {t.locale}
                         </span>
                         <span
                           className={`font-mono ${
-                            isCustomer ? "text-slate-500" : "text-indigo-600/80"
+                            isCustomer ? "text-slate-500" : "text-indigo-700"
                           }`}
                           title="Approximate capture-relative timestamp"
                         >
@@ -454,16 +451,14 @@ export function TranscriptPanel({ session }: TranscriptPanelProps) {
                                 </span>
                               )}
                             </span>
-                          ) : t.emotion_note === "non_ser_locale" ? (
-                            <span className="text-xs italic text-slate-500">
-                              Locale unsupported for SER
-                            </span>
-                          ) : t.emotion_note === "no_speech_window" ? (
+                          ) : noteLabel(t) ? (
                             <span
-                              className="text-xs text-slate-400"
-                              title="No analysed speech window overlaps this turn (the model was busy, or the speech gate skipped it)"
+                              className="text-xs text-slate-500"
+                              title={t.emotion_note === "no_speech_window"
+                                ? "No analysed speech window overlaps this turn (the model was busy or failed, or the speech gate skipped it)"
+                                : undefined}
                             >
-                              No emotion reading
+                              {noteLabel(t)}
                             </span>
                           ) : null}
                         </div>
@@ -476,10 +471,11 @@ export function TranscriptPanel({ session }: TranscriptPanelProps) {
 
             {turns.length < total && (
               <div className="pt-2 text-center border-t border-slate-100">
+                {moreError && <p role="alert" className="mb-1 text-sm text-red-700">{moreError}</p>}
                 <button
                   type="button"
                   onClick={() => void handleLoadMore()}
-                  disabled={loadingMore}
+                  disabled={loadingMore || refreshing} // it would cancel the reload
                   className="text-sm font-semibold text-indigo-600 hover:text-indigo-800 disabled:opacity-50"
                 >
                   {loadingMore

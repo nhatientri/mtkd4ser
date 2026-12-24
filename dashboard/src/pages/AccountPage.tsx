@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { changePassword } from "../lib/api";
+import { ApiError, changePassword } from "../lib/api";
 import { errorMessage } from "../lib/format";
+import { usePageTitle } from "../lib/usePageTitle";
 
 /** Change your own password. Afterwards every sign-in of this account ends, so you sign in again. */
 export function AccountPage() {
+  usePageTitle("Change Password");
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [current, setCurrent] = useState("");
@@ -28,7 +30,10 @@ export function AccountPage() {
       navigate("/login", { replace: true });
       logout("Password changed. Sign in with your new password.");
     } catch (err) {
-      setError(errorMessage(err, "Failed to change the password"));
+      // No answer: the server may have changed it, and then the old password no longer signs in.
+      setError(err instanceof ApiError && err.status === 0
+        ? "The server did not answer, so the password may have been changed. If you are signed out, try the new password first."
+        : errorMessage(err, "Failed to change the password"));
       setSaving(false);
     }
   };

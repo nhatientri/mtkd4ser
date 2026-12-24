@@ -17,6 +17,7 @@
     <section class="card now" aria-label="Current estimate">
       <p id="capture-source" class="muted" aria-live="polite" hidden></p>
       <p id="emotion" aria-live="polite">Ready to analyze</p>
+      <p id="capture-error" role="status"></p>
       <p id="detail">Play English or French speech in this tab, then start.</p>
       <ul id="scores" class="bars" aria-label="Smoothed model scores" hidden></ul>
     </section>
@@ -84,7 +85,7 @@
           </label>
           <label class="sync-toggle">
             <input id="sync-transcripts" type="checkbox">
-            <span>Sync on-device transcripts (opt-in)</span>
+            <span>Sync on-device transcripts (opt-in, after log-in)</span>
           </label>
           <label class="field">
             <span>Server URL</span>
@@ -110,7 +111,7 @@
             <input id="sync-title" type="text" maxlength="255" placeholder="Call + start time">
           </label>
           <label class="setting">
-            <span>Language</span>
+            <span>Call language (on the dashboard)</span>
             <select id="sync-language">
               <option value="en">English (en)</option>
               <option value="fr">French (fr)</option>
@@ -143,7 +144,7 @@
         <li><i data-kind="sadness"></i>Sadness</li>
         <li><i data-kind="uncertain"></i>Uncertain</li>
         <li><i data-kind="no-speech"></i>No speech</li>
-        <li><i data-kind="skipped"></i>Skipped (model busy)</li>
+        <li><i data-kind="skipped"></i>Skipped (model busy or failed)</li>
       </ul>
     </section>
 
@@ -173,7 +174,7 @@
         <button id="export-transcript-txt" class="secondary" type="button" disabled>Transcript TXT</button>
         <button id="export-transcript-json" class="secondary" type="button" disabled>Transcript JSON</button>
       </div>
-      <p class="muted small">Times are seconds since you pressed Start, not the video's own time. Only labels, scores, and local transcripts are exported, never audio.</p>
+      <p class="muted small">Times are seconds since you pressed Start, not the video's own time. Only labels, scores, and local transcripts are exported, never audio. Starting a new analysis clears this call, so export it first.</p>
     </section>
 
     <p id="model" class="muted small"></p>

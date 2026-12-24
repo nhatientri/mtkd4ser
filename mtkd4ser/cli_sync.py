@@ -38,7 +38,15 @@ class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_urlopen = urllib.request.build_opener(_RefuseRedirects()).open
+def _build_opener() -> urllib.request.OpenerDirector:
+    """An opener that never sends plain http through a proxy: http is only allowed to this machine,
+    but urllib would still hand it (password and token in clear text) to $http_proxy. An https proxy
+    only tunnels encrypted traffic, so it stays."""
+    proxies = {scheme: url for scheme, url in urllib.request.getproxies().items() if scheme == "https"}
+    return urllib.request.build_opener(urllib.request.ProxyHandler(proxies), _RefuseRedirects())
+
+
+_urlopen = _build_opener().open
 
 
 @dataclass(frozen=True)
@@ -120,9 +128,14 @@ def resolve_sync_config(
     if not password:
         raise SyncFailed("no password ($MTKD_API_PASSWORD, or run in a terminal to be asked)")
 
-    raw_title = (title if title is not None else os.path.basename(input_path)).strip()
+    raw_title = (title if title is not None else input_name(input_path)).strip()
     return SyncConfig(sync_url=url, email=account, password=password, language=language or "unknown",
                       title=(raw_title or "CLI Session")[:255])
+
+
+def input_name(path: str) -> str:
+    """The file name of a path or URL, without a URL's host, query and fragment: they can hold credentials."""
+    return os.path.basename(urllib.parse.urlsplit(path).path if "://" in path else path)
 
 
 def segments_to_events(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -281,8 +294,10 @@ def sync_result_to_api(result: dict[str, Any], config: SyncConfig, token: str) -
         if not session_id:
             raise SyncFailed("create session failed: the server sent no session id")
     except Exception as exc:  # SyncFailed, or anything unexpected: never fail a finished analysis
-        print(f"[sync] warning: {exc}\n[sync] Session creation could not be confirmed. "
-              "Check Call Sessions before retrying to avoid a duplicate.")
+        print(f"[sync] warning: {exc}")
+        if not (isinstance(exc, SyncFailed) and 400 <= exc.status < 500):  # a 4xx: nothing was created
+            print("[sync] Session creation could not be confirmed. "
+                  "Check Call Sessions before retrying to avoid a duplicate.")
         return False
     except KeyboardInterrupt:
         # Ctrl-C while creating: the server may already have made the session, but this run never

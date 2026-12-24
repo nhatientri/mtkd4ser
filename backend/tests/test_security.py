@@ -170,6 +170,16 @@ def test_ws_refuses_non_supervisors(client: TestClient, tokens):
     assert _ws_closed(client, {"type": "auth", "token": ghost})
 
 
+def test_ws_refuses_other_web_origins(client: TestClient, tokens):
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect("/ws/alerts", headers={"Origin": "https://evil.example"}):
+            pass
+    assert exc.value.code == 1008
+    with client.websocket_connect("/ws/alerts", headers={"Origin": "http://localhost:5173"}) as ws:
+        ws.send_json({"type": "auth", "token": tokens["qa@mtkd4ser.com"]})
+        assert ws.receive_json() == {"type": "ready"}
+
+
 def test_ws_refuses_new_sockets_while_too_many_are_unauthenticated(client: TestClient, tokens, monkeypatch):
     from app.routers import alerts
 
@@ -251,7 +261,7 @@ def test_password_change_and_access_changes_revoke_tokens(client: TestClient, he
     assert client.get("/api/auth/me", headers=fresh).status_code == 200
 
 
-def test_bootstrap_admin_and_default_rule(tmp_path):
+def test_bootstrap_admin_and_default_rule(tmp_path, caplog):
     from sqlalchemy import create_engine, select
     from sqlalchemy.orm import Session
 
@@ -269,6 +279,12 @@ def test_bootstrap_admin_and_default_rule(tmp_path):
         admins = db.scalars(select(User).where(User.role == "admin")).all()
         assert [a.email for a in admins] == ["boss@example.com"]
         assert len(db.scalars(select(AlertRule)).all()) == 1
+        # The only admin is disabled: the same address cannot bootstrap again, and the log says why.
+        admins[0].is_active = False
+        db.flush()
+        with caplog.at_level("WARNING"):
+            ensure_defaults(db, admin_email="boss@example.com", admin_password="boss-pass-1")
+        assert "no active admin" in caplog.text
 
 
 def test_demo_accounts_are_disabled_when_seeding_is_off(tmp_path):
@@ -309,11 +325,16 @@ def test_settings_validation():
         Settings(report_timezone="Asia/Hanoi_typo")
     with pytest.raises(ValidationError):
         Settings(admin_email="admin@example.com", admin_password="short")
+    with pytest.raises(ValidationError):  # the login form takes at most 256 characters
+        Settings(admin_email="admin@example.com", admin_password="x" * 257)
     for unusable in ("admin@localhost", "admin@corp.local", "not-an-email"):
         with pytest.raises(ValidationError):  # login would reject it: fail at startup instead
             Settings(admin_email=unusable, admin_password="long-enough-1")
     with pytest.raises(ValidationError):
         Settings(admin_email="admin@example.com")  # password missing
+    with pytest.raises(ValidationError) as exc:
+        Settings(admin_password="dummy-secret-1")  # email missing
+    assert "dummy-secret-1" not in str(exc.value)  # it would end up in the startup log
     assert Settings(admin_email=" Admin@Example.com ", admin_password="long-enough-1").admin_email == "admin@example.com"
     assert len(Settings(jwt_secret="").jwt_secret) >= 32
 
@@ -326,3 +347,38 @@ def test_a_request_for_another_host_name_is_refused(client):
     assert resp.status_code == 400
     for host in ("localhost:8000", "127.0.0.1:8000", "[::1]:8000"):
         assert client.get("/health", headers={"Host": host}).status_code == 200
+
+
+def test_a_value_the_database_cannot_store_is_a_422_not_a_500(client, tokens, monkeypatch):
+    """PostgreSQL raises DataError for a NUL in a path id or an offset past bigint; SQLite does not."""
+    from sqlalchemy.exc import DataError
+    from sqlalchemy.orm import Session
+
+    def refuse(*_args, **_kwargs):
+        raise DataError("SELECT secret_column", {"id": "secret-value"}, Exception("out of range"))
+
+    headers = {"Authorization": f"Bearer {tokens['admin@mtkd4ser.com']}"}
+    monkeypatch.setattr(Session, "scalars", refuse)
+    monkeypatch.setattr(Session, "scalar", refuse)
+    monkeypatch.setattr(Session, "execute", refuse)
+    res = client.get("/api/sessions?offset=99999999999999999999", headers=headers)
+    assert res.status_code == 422
+    assert res.json()["detail"][0]["type"] == "data_error"
+    assert "secret" not in res.text
+
+
+def test_a_disabled_demo_account_needs_a_new_password_before_it_is_enabled(client, headers, monkeypatch):
+    from app import seed
+    from app.config import settings
+
+    email, admin = "public@mtkd4ser.com", headers["admin"]
+    created = client.post("/api/auth/users", headers=admin, json={
+        "email": email, "full_name": "Demo", "password": "public-pass", "role": "agent"}).json()
+    url = f"/api/auth/users/{created['id']}"
+    monkeypatch.setattr(seed, "DEMO_USERS", [(email, "Demo", "public-pass", "agent")])
+    monkeypatch.setattr(settings, "seed_demo_data", False)
+    assert client.patch(url, headers=admin, json={"is_active": False}).status_code == 200
+    refused = client.patch(url, headers=admin, json={"is_active": True})
+    assert refused.status_code == 409 and "Reset its password" in refused.json()["detail"]
+    assert client.patch(url, headers=admin, json={"password": "a-private-password"}).status_code == 200
+    assert client.patch(url, headers=admin, json={"is_active": True}).status_code == 200

@@ -27,31 +27,29 @@ def latest_review(sess: CallSession) -> QAReview | None:
     return sess.reviews[0] if sess.reviews else None
 
 
-def event_counts(db: Session, session_ids: Sequence[str]) -> dict[str, int]:
-    """Number of stored windows per session, in one query (without loading the windows)."""
+def _counts_by_session(
+    db: Session, model: type[EmotionEvent] | type[TranscriptTurn], session_ids: Sequence[str],
+) -> dict[str, int]:
+    """Number of `model` rows per session, in one query (without loading the rows)."""
     if not session_ids:
         return {}
     rows = db.execute(
-        select(EmotionEvent.session_id, func.count())
-        .where(EmotionEvent.session_id.in_(session_ids))
-        .group_by(EmotionEvent.session_id)
+        select(model.session_id, func.count()).where(model.session_id.in_(session_ids)).group_by(model.session_id)
     ).all()
     return {sid: int(n) for sid, n in rows}
+
+
+def event_counts(db: Session, session_ids: Sequence[str]) -> dict[str, int]:
+    """Number of stored windows per session."""
+    return _counts_by_session(db, EmotionEvent, session_ids)
 
 
 def transcript_counts(db: Session, session_ids: Sequence[str]) -> dict[str, int]:
-    """Number of stored transcript turns per session, in one query (without loading the turns)."""
-    if not session_ids:
-        return {}
-    rows = db.execute(
-        select(TranscriptTurn.session_id, func.count())
-        .where(TranscriptTurn.session_id.in_(session_ids))
-        .group_by(TranscriptTurn.session_id)
-    ).all()
-    return {sid: int(n) for sid, n in rows}
+    """Number of stored transcript turns per session."""
+    return _counts_by_session(db, TranscriptTurn, session_ids)
 
 
-def session_summary(sess: CallSession, event_count: int, transcript_count: int = 0) -> SessionSummaryOut:
+def session_summary(sess: CallSession, event_count: int, transcript_count: int) -> SessionSummaryOut:
     """`sess.agent` and `sess.reviews` should be eager-loaded; reviews are newest first."""
     review = latest_review(sess)
     return SessionSummaryOut(

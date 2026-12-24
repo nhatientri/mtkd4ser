@@ -5,6 +5,7 @@ import { ErrorBanner } from "../components/ErrorBanner";
 import { UserManagementSection } from "../components/UserManagementSection";
 import { useAuth } from "../context/AuthContext";
 import {
+  ApiError,
   createUser,
   listAlertRules,
   listUsers,
@@ -14,8 +15,10 @@ import {
 import { errorMessage } from "../lib/format";
 import { useLatestRequest } from "../lib/useLatestRequest";
 import type { AlertRuleOut, AlertRuleUpdate, UserCreate, UserOut, UserRole } from "../types/api";
+import { usePageTitle } from "../lib/usePageTitle";
 
 export function AdminPage() {
+  usePageTitle("Admin & Rules");
   const { user } = useAuth();
   const [users, setUsers] = useState<UserOut[]>([]);
   const [rules, setRules] = useState<AlertRuleOut[]>([]);
@@ -71,7 +74,9 @@ export function AdminPage() {
       setNotice(await action());
       return true;
     } catch (err) {
-      setError(errorMessage(err, failure));
+      setError(err instanceof ApiError && err.status === 0
+        ? "The server did not answer, so the change may have been saved. Reload the page to check before trying again."
+        : errorMessage(err, failure));
       return false;
     } finally {
       setSaving(false);
@@ -120,8 +125,11 @@ export function AdminPage() {
 
   const handleResetPassword = (target: UserOut, newPassword: string) =>
     runChange(async () => {
-      replaceUser(await updateUser(target.id, { password: newPassword }));
-      return `Password reset for ${target.email}. Give them the new password and ask them to change it.`;
+      const updated = await updateUser(target.id, { password: newPassword });
+      replaceUser(updated);
+      return `Password reset for ${updated.email}. `
+        + (updated.is_active ? "Give them the new password and ask them to change it."
+          : "The account is still disabled: enable it before they sign in.");
     }, "Failed to reset the password");
 
   if (loading) {
@@ -129,11 +137,8 @@ export function AdminPage() {
   }
   if (loadError) {
     return (
-      <ErrorBanner>
+      <ErrorBanner onRetry={() => void load()}>
         {loadError}
-        <button onClick={() => void load()} className="ml-3 font-semibold underline">
-          Retry
-        </button>
       </ErrorBanner>
     );
   }
@@ -168,10 +173,6 @@ export function AdminPage() {
         onRoleChange={handleRoleChange}
         onToggleActive={handleToggleActive}
         onResetPassword={handleResetPassword}
-        onValidationError={(message) => {
-          setNotice(null);
-          setError(message);
-        }}
       />
     </div>
   );

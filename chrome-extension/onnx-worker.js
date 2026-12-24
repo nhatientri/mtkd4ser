@@ -21,14 +21,12 @@ async function handleLoad({base, provider = "wasm", model = "auto"}) {
     throw new Error("No in-browser model. Run: python export_extension_model.py --onnx --int8");
   }
 
-  if (!ort) {
-    ort = await import(`${resolvedBase}vendor/ort.all.min.mjs`).catch(() => {
-      throw new Error(
-        "onnxruntime-web is missing. In chrome-extension/, run: npm install --no-save "
-        + "onnxruntime-web@1.31.1 && npm run vendor",
-      );
-    });
-  }
+  ort = await import(`${resolvedBase}vendor/ort.all.min.mjs`).catch(() => {
+    throw new Error(
+      "onnxruntime-web is missing. In chrome-extension/, run: npm install --no-save "
+      + "onnxruntime-web@<version in package.json> && npm run vendor",
+    );
+  });
 
   if (ort.env?.wasm) {
     ort.env.wasm.wasmPaths = `${resolvedBase}vendor/`;
@@ -39,11 +37,6 @@ async function handleLoad({base, provider = "wasm", model = "auto"}) {
   const file = model !== "auto" ? model : (meta.onnx?.file ?? "model.onnx");
   if (file === "model.int8.onnx" && !(meta.int8?.top1_agreement >= 0.98)) {
     throw new Error("The int8 model did not pass its parity check. Use the fp32 model.");
-  }
-
-  if (session) {
-    await session.release?.().catch(() => {});
-    session = null;
   }
 
   const started = performance.now();

@@ -9,10 +9,12 @@ from sqlalchemy.orm import Session
 
 from app.auth import (authenticate, create_access_token, get_current_user, hash_password, require_admin,
                       verify_password)
+from app.config import settings
 from app.database import get_db
 from app.limits import login_throttle
 from app.models import User
 from app.schemas import LoginRequest, PasswordChange, TokenResponse, UserCreate, UserOut, UserUpdate
+from app.seed import has_public_password
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -153,6 +155,11 @@ def update_user(
             status_code=status.HTTP_409_CONFLICT,
             detail="Cannot demote or deactivate the last active admin",
         )
+
+    if (body.is_active and not user.is_active and body.password is None
+            and not settings.seed_demo_data and has_public_password(user)):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="This demo account still has its public password. Reset its password, then enable it.")
 
     if body.full_name is not None:
         user.full_name = body.full_name

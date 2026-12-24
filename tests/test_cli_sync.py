@@ -146,6 +146,17 @@ def test_a_refused_upload_is_not_retried(monkeypatch, capsys):
     assert [c["url"].rsplit("/", 1)[-1] for c in recorded] == ["sessions", "events", "complete"]
 
 
+@pytest.mark.parametrize("url, title", [
+    ("https://pbx.example.com/recordings/0042.wav?token=SECRET", "0042.wav"),
+    ("https://acct.blob.example.net/calls/rec.wav?se=2027&sig=a/b%2Fc#part", "rec.wav"),
+    ("https://user:SECRET@example.com", "CLI Session"),
+])
+def test_the_default_title_of_a_url_leaves_out_its_credentials(url, title):
+    cfg = resolve_sync_config(sync_url="http://127.0.0.1:8000", email="a@b.c", language=None, title=None,
+                              input_path=url, env={"MTKD_API_PASSWORD": "x"})
+    assert cfg.title == title
+
+
 def test_resolve_sync_config_env_fallbacks_and_default_title():
     env = {"MTKD_API_URL": "https://api.mtkd4ser.com/", "MTKD_API_EMAIL": "qa@mtkd4ser.com",
            "MTKD_API_PASSWORD": "pw-from-env"}
@@ -228,7 +239,8 @@ def test_sync_never_raises_after_the_analysis(monkeypatch, capsys, exc):
     assert sync_result_to_api(_sample_result(2), CFG, "tok") is False
     output = capsys.readouterr().out
     assert "[sync] warning:" in output
-    assert "Check Call Sessions" in output
+    refused = isinstance(exc, urllib.error.HTTPError) and exc.code < 500  # nothing was created
+    assert ("Check Call Sessions" in output) is not refused
 
 
 def test_redirects_are_refused_so_the_token_never_leaves_the_sync_url():
@@ -382,3 +394,45 @@ def test_ctrl_c_during_the_final_complete_still_ends_the_session(monkeypatch, ca
         sync_result_to_api(_sample_result(2), CFG, "tok")
     assert [c["url"].rsplit("/", 1)[-1] for c in recorded] == ["sessions", "events", "complete", "complete"]
     assert "was completed" in capsys.readouterr().out
+
+
+def test_plain_http_is_never_sent_through_a_proxy(monkeypatch):
+    """http is only allowed to this machine, but urllib would hand it to $http_proxy in clear text."""
+    for name in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("http_proxy", "http://proxy.example:3128")
+    monkeypatch.setenv("https_proxy", "http://proxy.example:3128")
+    handlers = cli_sync._build_opener().handlers
+    proxies = [h.proxies for h in handlers if isinstance(h, urllib.request.ProxyHandler)]
+    assert proxies == [{"https": "http://proxy.example:3128"}]
+
+
+def test_a_missing_model_or_input_is_refused_before_signing_in(monkeypatch, tmp_path):
+    import predict_video
+
+    monkeypatch.setattr(predict_video, "sign_in", lambda cfg: pytest.fail("signed in before the check"))
+    monkeypatch.setenv("MTKD_API_PASSWORD", "secret")
+    model = tmp_path / "model.pth"
+    args = [str(tmp_path / "typo.mp4"), "--model", str(model), "--sync-url", "http://localhost:8000", "--email", "a@x.com"]
+    with pytest.raises(SystemExit, match="checkpoint not found"):
+        predict_video.main(args)
+    model.write_bytes(b"")
+    with pytest.raises(SystemExit, match="Input file not found"):
+        predict_video.main(args)
+
+
+def test_bad_output_paths_are_refused_before_signing_in(monkeypatch, tmp_path):
+    import predict_video
+
+    monkeypatch.setattr(predict_video, "sign_in", lambda cfg: pytest.fail("signed in before the check"))
+    monkeypatch.setenv("MTKD_API_PASSWORD", "secret")
+    clip = str(tmp_path / "talk.mp4")
+    with pytest.raises(SystemExit, match="cannot write"):  # a folder, not a file
+        predict_video.main([clip, "--json", str(tmp_path), "--sync-url", "http://localhost:8000", "--email", "a@x.com"])
+    locked = tmp_path / "result.json"
+    locked.write_text("{}")
+    locked.chmod(0o444)
+    with pytest.raises(SystemExit, match="cannot write"):  # an existing read-only file
+        predict_video.main([clip, "--json", str(locked), "--sync-url", "http://localhost:8000", "--email", "a@x.com"])
+    with pytest.raises(SystemExit, match="must differ"):
+        predict_video.main([clip, "--video-out", clip, "--sync-url", "http://localhost:8000", "--email", "a@x.com"])

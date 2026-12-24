@@ -9,7 +9,7 @@ Automated runs can't do this step. A DevTools-triggered action doesn't grant `ac
 | # | Step | Pass if |
 |---|---|---|
 | 1 | Open a tab playing English or French speech (any video site). Click the **Speech Emotion** toolbar button. | The side panel opens beside the page. |
-| 2 | Click **Start analysis**. | The status says "Listening to tab". The video keeps playing with sound. A label appears after about 6 s. The badge shows the emotion. |
+| 2 | Click **Start analysis**. | The status says "Listening". The video keeps playing with sound. A label appears after about 6 s. The badge shows the emotion. |
 | 3 | Switch to another tab, then come back. | Capture stayed on the original tab, and the timeline kept filling. |
 | 4 | Click **Stop analysis**, then **CSV** and **SRT**. | Both files download and contain the session's windows and cues. |
 | 5 | Start again, then close the captured tab. | The panel says the tab stopped sharing audio. The timeline from that run can still be exported. |

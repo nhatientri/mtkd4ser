@@ -1,19 +1,22 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Flag, RefreshCw } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { EmotionBadge } from "../components/EmotionBadge";
-import { errorMessage, formatDuration, formatPercent } from "../lib/format";
+import { errorMessage, formatDuration, formatPercent, startLabel } from "../lib/format";
 import { PAGE_SIZE, appendNew, listSessions } from "../lib/api";
 import { useLatestRequest } from "../lib/useLatestRequest";
 import { EMOTIONS, LANGUAGE_LABEL, SOURCE_LABEL, STATUS_LABEL, type SessionSummaryOut } from "../types/api";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { usePageTitle } from "../lib/usePageTitle";
 
 export function SessionsPage() {
+  usePageTitle("Call Sessions");
   const [sessions, setSessions] = useState<SessionSummaryOut[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false); // the last page was full: there may be older sessions
   const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null); // shown next to its button
 
   // The filters live in the URL (?language=fr&flagged=1), so Back from a session restores them.
   const [params, setParams] = useSearchParams();
@@ -32,6 +35,8 @@ export function SessionsPage() {
   // Sent along to a session, for its "Back to Call Sessions" link.
   const backTo = { backTo: `/sessions?${params.toString()}` };
   const beginRequest = useLatestRequest();
+  const filters = params.toString();
+  const shownFilters = useRef<string | null>(null); // `filters` of the rows on screen; null: none loaded
 
   // `more`: fetch the next page and add it below the rows already shown.
   const load = async (more = false) => {
@@ -39,6 +44,7 @@ export function SessionsPage() {
     if (more) setLoadingMore(true);
     else setLoading(true);
     setError(null);
+    setMoreError(null);
     try {
       const page = await listSessions({
         language, emotion, source, flagged: flaggedOnly || undefined, offset: more ? sessions.length : 0,
@@ -46,11 +52,21 @@ export function SessionsPage() {
       if (isLatest()) {
         setSessions((shown) => (more ? appendNew(shown, page) : page));
         setHasMore(page.length === PAGE_SIZE);
+        shownFilters.current = filters;
       }
     } catch (err) {
       if (isLatest()) {
-        if (!more) setSessions([]); // rows from the previous filters would look like results of the new ones
-        setError(errorMessage(err, "Failed to load sessions"));
+        const message = errorMessage(err, "Failed to load sessions");
+        if (more) {
+          setMoreError(message);
+        } else {
+          if (shownFilters.current !== filters) {
+            setSessions([]); // rows from the previous filters would look like results of the new ones
+            setHasMore(false);
+            shownFilters.current = null;
+          }
+          setError(message);
+        }
       }
     } finally {
       if (isLatest()) {
@@ -170,7 +186,7 @@ export function SessionsPage() {
               ) : sessions.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="px-5 py-8 text-center text-slate-500">
-                    {error ? "Sessions could not be loaded." : "No sessions match the selected filters."}
+                    {error ? "Sessions could not be loaded." : filters ? "No sessions match the selected filters." : "No calls yet."}
                   </td>
                 </tr>
               ) : (
@@ -184,7 +200,7 @@ export function SessionsPage() {
                         </Link>
                       </div>
                       <div className="text-xs text-slate-500">
-                        {new Date(s.started_at).toLocaleString()} · {STATUS_LABEL[s.status]}
+                        {startLabel(s)} {new Date(s.started_at).toLocaleString()} · {STATUS_LABEL[s.status]}
                       </div>
                     </td>
                     <td className="px-5 py-3 text-slate-700">{s.agent_name || s.agent_id}</td>
@@ -197,7 +213,7 @@ export function SessionsPage() {
                       <EmotionBadge emotion={s.overall_emotion} />
                     </td>
                     <td className="px-5 py-3 font-medium">
-                      {formatPercent(s.anger_share)}
+                      {formatPercent(s.overall_emotion && s.anger_share)}
                     </td>
                     <td className="px-5 py-3">
                       {s.latest_review_score !== null ? (
@@ -225,6 +241,7 @@ export function SessionsPage() {
         </div>
         {hasMore && !loading && (
           <div className="border-t border-slate-200 px-5 py-3 text-center">
+            {moreError && <p role="alert" className="mb-1 text-sm text-red-700">{moreError}</p>}
             <button
               type="button"
               onClick={() => void load(true)}

@@ -9,8 +9,10 @@ import { useLatestRequest } from "../lib/useLatestRequest";
 import type { AlertOut } from "../types/api";
 import { errorMessage, formatDuration, formatPercent } from "../lib/format";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { usePageTitle } from "../lib/usePageTitle";
 
 export function AlertsPage() {
+  usePageTitle("Escalation Alerts");
   const { unacknowledgedAlerts } = useAlerts();
   const [showAll, setShowAll] = useState(false);
   const [alerts, setAlerts] = useState<AlertOut[]>([]);
@@ -18,7 +20,12 @@ export function AlertsPage() {
   const [error, setError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false); // the last page was full: there may be older alerts
   const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null); // shown next to its button
+  // The filter on screen now: an acknowledgement that finishes after a filter change must reload this one.
+  const showAllRef = useRef(showAll);
+  showAllRef.current = showAll;
   const beginRequest = useLatestRequest();
+  const shownFilter = useRef<boolean | null>(null); // `showAll` of the rows on screen; null: none loaded
 
   // `quiet` reloads (after an acknowledgement or a live alert) keep the list on screen, with as
   // many rows as are shown now. `more` adds the next page below them.
@@ -27,18 +34,29 @@ export function AlertsPage() {
     if (more) setLoadingMore(true);
     else if (!quiet) setLoading(true);
     if (!quiet) setError(null);
+    setMoreError(null);
     const limit = quiet ? Math.min(MAX_PAGE_SIZE, Math.max(PAGE_SIZE, alerts.length)) : PAGE_SIZE;
     try {
       const page = await listAlerts({
-        acknowledged: showAll ? undefined : false, limit, offset: more ? alerts.length : 0,
+        acknowledged: showAllRef.current ? undefined : false, limit, offset: more ? alerts.length : 0,
       });
       if (isLatest()) {
         setAlerts((shown) => (more ? appendNew(shown, page) : page));
         setHasMore(page.length === limit);
+        shownFilter.current = showAllRef.current;
         setError(null); // a quiet reload does not clear it up front
       }
     } catch (err) {
-      if (isLatest()) setError(errorMessage(err, "Failed to load alerts"));
+      if (isLatest()) {
+        const message = errorMessage(err, "Failed to load alerts");
+        if (more) setMoreError(message);
+        else setError(message);
+        if (!quiet && !more && shownFilter.current !== showAllRef.current) {
+          setAlerts([]); // they may belong to the other filter
+          setHasMore(false);
+          shownFilter.current = null;
+        }
+      }
     } finally {
       if (isLatest()) {
         setLoading(false);
@@ -51,11 +69,8 @@ export function AlertsPage() {
   // live alert changes the shared unacknowledged list.
   // Keyed on the ids, not the count: one alert acknowledged and another raised keeps the count.
   const openAlertIds = unacknowledgedAlerts.map((a) => a.id).join(",");
-  const shownFilter = useRef<boolean | null>(null);
   useEffect(() => {
-    const quiet = shownFilter.current === showAll;
-    shownFilter.current = showAll;
-    void load({ quiet });
+    void load({ quiet: shownFilter.current === showAll });
   }, [showAll, openAlertIds]);
 
   return (
@@ -139,7 +154,7 @@ export function AlertsPage() {
                   Session:{" "}
                   <Link
                     to={`/sessions/${al.session_id}`}
-                    className="font-medium text-indigo-600 hover:underline"
+                    className="font-medium text-indigo-600 hover:underline [overflow-wrap:anywhere]"
                   >
                     {al.session_title || al.session_id}
                   </Link>{" "}
@@ -150,10 +165,11 @@ export function AlertsPage() {
                 </div>
               </div>
 
-              <AlertAckButton alert={al} />
+              <AlertAckButton alert={al} onAcked={() => load({ quiet: true })} />
             </div>
           ))
         )}
+        {moreError && <p role="alert" className="text-sm text-red-700">{moreError}</p>}
         {hasMore && !loading && (
           <button
             type="button"

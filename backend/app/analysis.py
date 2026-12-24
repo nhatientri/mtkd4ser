@@ -11,7 +11,7 @@ Definitions (they mirror the Chrome extension, chrome-extension/timeline.js and 
 - An alert rule fires once per *run*: at least `consecutive_windows` analysed windows in a row whose
   state is "emotion", whose label is the rule's emotion and whose confidence is at least the rule's
   minimum. Any other analysed window (another emotion, low confidence, "uncertain", "no-speech")
-  ends the run. "skipped" windows (model still busy) were never analysed and are ignored.
+  ends the run. "skipped" windows (model busy or failed) have no result and are ignored.
   A gap of more than `MAX_RUN_GAP_S` with no window at all also ends the run: the CLI sends only
   its speech segments (no "no-speech" windows), so two angry utterances minutes apart are not
   "consecutive". Extension windows overlap, so they never leave such a gap.
@@ -85,27 +85,19 @@ def _matches(ev: EmotionEvent, rule: AlertRule) -> bool:
 
 def find_alert_runs(events: Sequence[EmotionEvent], rule: AlertRule) -> list[list[EmotionEvent]]:
     """Every run of at least `consecutive_windows` matching windows in a row, whole, in time order."""
-    k = rule.consecutive_windows
-    runs: list[list[EmotionEvent]] = []
-    run: list[EmotionEvent] = []
+    runs: list[list[EmotionEvent]] = [[]]  # the last one is still open
     last_end: float | None = None  # end of the previous window of any state, skipped ones included
     for ev in sorted(events, key=lambda e: (e.end_s, e.start_s)):  # window order
         if last_end is not None and ev.start_s - last_end > MAX_RUN_GAP_S:  # no window at all here
-            if len(run) >= k:
-                runs.append(run)
-            run = []
+            runs.append([])
         last_end = ev.end_s if last_end is None else max(last_end, ev.end_s)
         if ev.state == "skipped":
             continue
         if _matches(ev, rule):
-            run.append(ev)
+            runs[-1].append(ev)
         else:
-            if len(run) >= k:
-                runs.append(run)
-            run = []
-    if len(run) >= k:
-        runs.append(run)
-    return runs
+            runs.append([])
+    return [run for run in runs if len(run) >= rule.consecutive_windows]
 
 
 # At most this many alerts per rule and session. A real call rarely needs more, and the cap stops a
@@ -170,8 +162,20 @@ def evaluate_alert_rules(
     return created
 
 
+# Most (turn, active window) checks in one alignment. Real calls have a few overlapping windows per
+# turn, far below this; thousands of overlapping windows would otherwise cost minutes of CPU per read.
+MAX_ALIGN_CHECKS = 500_000
+
+
+def _unread(note: str) -> dict:
+    """The alignment of a turn that gets no emotion reading, and why."""
+    return {"emotion": None, "emotion_confidence": None, "emotion_state": None, "emotion_note": note}
+
+
 def align_transcript_turns(turns: Sequence[TranscriptTurn], events: Sequence[EmotionEvent]) -> list[dict]:
-    """Align transcript turns to speech emotion windows using an O(N + M) active-window sweep.
+    """Align transcript turns to speech emotion windows with an active-window sweep.
+
+    Turns reached after MAX_ALIGN_CHECKS checks get `no_speech_window`.
 
     Returns one dict per input turn (in the same order as `turns`) with keys:
     `emotion`, `emotion_confidence`, `emotion_state`, `emotion_note`.
@@ -182,13 +186,7 @@ def align_transcript_turns(turns: Sequence[TranscriptTurn], events: Sequence[Emo
     speech_events = [
         e
         for e in sorted(events, key=lambda x: (x.start_s, x.end_s))
-        if (
-            e.state in SPEECH_STATES
-            and e.prob_anger is not None
-            and e.prob_happiness is not None
-            and e.prob_neutral is not None
-            and e.prob_sadness is not None
-        )
+        if e.state in SPEECH_STATES  # these always have all four probabilities (EmotionEventIn)
     ]
 
     results: list[dict] = [{} for _ in turns]
@@ -200,6 +198,7 @@ def align_transcript_turns(turns: Sequence[TranscriptTurn], events: Sequence[Emo
     active: list[EmotionEvent] = []
     idx = 0
     n_events = len(speech_events)
+    checks = 0
 
     for orig_idx, turn in indexed_turns:
         turn_start_s = turn.start_ms / 1000.0
@@ -208,25 +207,18 @@ def align_transcript_turns(turns: Sequence[TranscriptTurn], events: Sequence[Emo
         while idx < n_events and speech_events[idx].start_s <= turn_end_s:
             active.append(speech_events[idx])
             idx += 1
+        checks += len(active)
+        if checks > MAX_ALIGN_CHECKS:
+            active, idx = [], n_events  # give up on the windows, for this turn and all later ones
         active = [ev for ev in active if ev.end_s >= turn_start_s]
 
         if turn.speaker == "agent":
-            results[orig_idx] = {
-                "emotion": None,
-                "emotion_confidence": None,
-                "emotion_state": None,
-                "emotion_note": "agent_channel",
-            }
+            results[orig_idx] = _unread("agent_channel")
             continue
 
         lang_prefix = turn.locale.split("-", 1)[0].lower()
         if lang_prefix not in ("en", "fr"):
-            results[orig_idx] = {
-                "emotion": None,
-                "emotion_confidence": None,
-                "emotion_state": None,
-                "emotion_note": "non_ser_locale",
-            }
+            results[orig_idx] = _unread("non_ser_locale")
             continue
 
         mass = {label: 0.0 for label in LABELS}
@@ -251,12 +243,7 @@ def align_transcript_turns(turns: Sequence[TranscriptTurn], events: Sequence[Emo
                 mass[label] += weight * float(getattr(ev, f"prob_{label}"))
 
         if total_weight <= 0 or sum(mass.values()) <= 0:
-            results[orig_idx] = {
-                "emotion": None,
-                "emotion_confidence": None,
-                "emotion_state": None,
-                "emotion_note": "no_speech_window",
-            }
+            results[orig_idx] = _unread("no_speech_window")
             continue
 
         w_probs = {label: mass[label] / total_weight for label in LABELS}

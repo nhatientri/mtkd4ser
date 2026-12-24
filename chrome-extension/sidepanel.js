@@ -9,6 +9,7 @@ const statusLabel = $("#state");
 const captureSource = $("#capture-source");
 const emotion = $("#emotion");
 const detail = $("#detail");
+const captureError = $("#capture-error");
 const scores = $("#scores");
 const button = $("#toggle");
 const timelineEl = $("#timeline");
@@ -38,12 +39,16 @@ const transcriptList = $("#transcript-list");
 const offscreenUrl = chrome.runtime.getURL("offscreen.html");
 const percent = new Intl.NumberFormat(undefined, {style: "percent"});
 
-let view = {status: "idle", entries: [], transcripts: []};
+// "loading" until the first state reply: sync must not take a placeholder for "no call is running".
+let view = {status: "loading", entries: [], transcripts: []};
 let busy = false;
 let sourceRequest = 0;
 let txMicDeviceId = null;
 let txMicLabelText = "";
-const syncPanel = createSyncPanel({$, getView: () => view, percent});
+// Start and Stop are one button: a double-click on Stop must not land on Start, which clears the call.
+const HOLD_MS = 1000;
+let heldUntil = 0;
+const syncPanel = createSyncPanel({$, getView: () => view, isBusy: () => busy, percent});
 
 function send(command, fields = {}) {
   return chrome.runtime.sendMessage({target: "worker", command, ...fields});
@@ -77,7 +82,7 @@ function cell(entry) {
   item.dataset.kind = kind;
   const raw = entry.raw ? ` · this window: ${capitalize(LABELS[argmax(entry.raw)])} ${percent.format(Math.max(...entry.raw))}` : "";
   const name = {emotion: capitalize(entry.label), uncertain: "Uncertain", "no-speech": "No speech",
-    skipped: "Skipped (model still busy)"}[entry.state];
+    skipped: "Skipped (model busy or failed)"}[entry.state];
   item.title = `${clock(entry.start)}–${clock(entry.end)} · ${name}${raw}`;
   return item;
 }
@@ -88,7 +93,7 @@ function renderNow() {
   const current = view.current;
   document.body.toggleAttribute("data-active", active);
   button.toggleAttribute("data-active", active);
-  button.disabled = busy || finalizing;
+  button.disabled = busy || finalizing || performance.now() < heldUntil;
   button.textContent = finalizing ? "Finalizing…" : (active ? "Stop analysis" : "Start analysis");
   backendSelect.disabled = active || busy;  // the backend is chosen per session
   txEnabledInput.disabled = active || busy;
@@ -103,20 +108,25 @@ function renderNow() {
   else if (current?.state === "uncertain") [text, kind] = ["Uncertain", "uncertain"];
   else if (current?.state === "no-speech") [text, kind] = ["No speech", "no-speech"];
   else [text, kind] = [active ? "Listening…" : "Ready to analyze", ""];
-  emotion.textContent = text;
+  // Only on change: both lines are live regions, so rewriting them every window would be read again.
+  if (emotion.textContent !== text) emotion.textContent = text;
+  const problem = view.error || "";
+  if (captureError.textContent !== problem) captureError.textContent = problem;
+  detail.hidden = Boolean(problem);
   emotion.dataset.kind = kind;
 
   const steady = "Smoothed over the last few windows. Updates about every 2 seconds.";
-  detail.textContent = view.error || (finalizing
-    ? "Finalizing on-device transcript…"
-    : active && view.catchingUp
-      ? "Model catching up: this is the last estimate, not the latest audio."
-      : current?.state === "uncertain"
-        ? "The model's scores are too close to call."
-        : current?.state === "no-speech" ? "No clear speech in the last window."
-          : current?.state === "emotion" ? steady
-            : view.note || (active ? "The first estimate arrives after 6 seconds of audio."
-              : "Play English or French speech in this tab, then start."));
+  if (finalizing) detail.textContent = "Finalizing on-device transcript…";
+  else if (!active) {
+    // After a call the headline above is its last estimate: say why it stopped, not that it updates.
+    detail.textContent = view.note
+      ? `${view.note}${current ? " The last estimate is shown." : ""}`
+      : "Play English or French speech in this tab, then start.";
+  } else if (view.catchingUp) detail.textContent = "Model catching up: this is the last estimate, not the latest audio.";
+  else if (current?.state === "uncertain") detail.textContent = "Not sure yet: the scores are close, or have just changed.";
+  else if (current?.state === "no-speech") detail.textContent = "No clear speech in the last window.";
+  else if (current?.state === "emotion") detail.textContent = steady;
+  else detail.textContent = "The first estimate arrives after 6 seconds of audio.";
 
   scores.hidden = !current?.probs;
   if (current?.probs) bars(scores, current.probs);
@@ -129,24 +139,19 @@ const sentence = text => String(text).replace(/\.+$/, "");
 function channelNotes(tx) {
   if (!tx) return [];
   const notes = [];
-  const {customer, agent} = tx;
-  const restart = "Restart the analysis to transcribe again.";
+  const restart = "To transcribe again: stop, export this call (a new start clears it), then start.";
   const noPack = locale => `no usable on-device ${locale} speech pack. Check it with Download on-device pack after this call.`;
-  if (customer?.status === "ended") {
-    notes.push(`Customer transcription stopped${customer.error ? ` (${sentence(customer.error)})` : ""}. ${restart}`);
-  } else if (customer?.status === "error") {
-    notes.push(`Customer transcription failed: ${sentence(customer.error || "unknown error")}.`);
-  } else if (customer?.status === "unavailable") {
-    notes.push(`Customer transcription off: ${noPack(customer.locale)}`);
+  for (const [name, channel] of [["Customer", tx.customer], ["Agent", tx.agent]]) {
+    if (channel?.status === "ended") {
+      notes.push(`${name} transcription stopped${channel.error ? ` (${sentence(channel.error)})` : ""}. ${restart}`);
+    } else if (channel?.status === "error") {
+      notes.push(`${name} transcription failed: ${sentence(channel.error || "unknown error")}.`
+        + (name === "Agent" ? " If the microphone is the cause, open Mic setup & permissions." : ""));
+    } else if (channel?.status === "unavailable") {
+      notes.push(`${name} transcription off: ${noPack(channel.locale)}`);
+    }
   }
-  if (agent?.status === "ended") {
-    notes.push(`Agent transcription stopped${agent.error ? ` (${sentence(agent.error)})` : ""}. ${restart}`);
-  } else if (agent?.status === "error") {
-    notes.push(`Agent transcription failed: ${sentence(agent.error || "unknown error")}. `
-      + "If the microphone is the cause, open Mic setup & permissions.");
-  } else if (agent?.status === "unavailable") {
-    notes.push(`Agent transcription off: ${noPack(agent.locale)}`);
-  } else if (agent?.status === "skipped") {
+  if (tx.agent?.status === "skipped") {
     notes.push("Agent transcription skipped because the customer channel is not running.");
   }
   return notes;
@@ -170,7 +175,7 @@ function renderTranscription() {
     badgeText = "Agent-only ASR + SER";
     badgeState = "offline";
   } else if (!active && txEnabledInput.checked) {
-    badgeText = txMicInput.checked ? "Ready · 2-way" : "Ready · Customer";
+    badgeText = txMicInput.checked ? "2-way selected" : "Customer selected";
     badgeState = "disconnected";
   }
   txModeBadge.textContent = badgeText;
@@ -185,7 +190,7 @@ function renderTranscription() {
     ? `Microphone: ${txMicLabelText || txMicDeviceId}`
     : "Microphone: Default (open Mic setup to choose)";
 
-  const transcripts = view.transcripts ?? [];
+  const transcripts = view.transcripts;
   const showTranscripts = !active && transcripts.length > 0;
   transcriptCard.hidden = !showTranscripts;
   exportTxtButton.disabled = active || transcripts.length === 0;
@@ -245,9 +250,8 @@ async function refreshPackStatus() {
   const lines = locales.map((locale, i) => {
     const status = statuses[i];
     if (status === "available") return `On-device speech pack ready (${locale}).`;
-    if (status === "downloadable" || status === "downloading") {
-      return `${locale} pack is ${status}. Click Download on-device pack.`;
-    }
+    if (status === "downloadable") return `${locale} pack is not installed. Click Download on-device pack.`;
+    if (status === "downloading") return `${locale} pack is downloading.`;
     return `On-device speech pack unavailable for ${locale} (SER-only fallback).`;
   });
   txPackStatus.textContent = lines.join(" ");
@@ -276,14 +280,14 @@ async function updateCaptureSource() {
 }
 
 function renderTimeline() {
-  const entries = view.entries ?? [];
+  const entries = view.entries;
   timelineEl.replaceChildren(...entries.map(cell));
   timelineEl.scrollLeft = timelineEl.scrollWidth;
   updateTimelineMeta();
 }
 
 function updateTimelineMeta() {
-  const entries = view.entries ?? [];
+  const entries = view.entries;
   const skipped = view.summary?.skippedWindows ?? 0;
   timelineCount.textContent = entries.length
     ? `${clock(entries[entries.length - 1].end)} analysed${skipped ? ` · ${skipped} skipped` : ""}` : "";
@@ -302,13 +306,17 @@ function renderModel() {
     return;
   }
   const parts = [m.backend, m.model?.backbone, m.model?.checkpoint].filter(Boolean);
-  parts.push(m.calibrated ? "calibrated" : "uncalibrated: scores are raw and it never says Uncertain");
+  parts.push(m.calibrated ? "calibrated" : "uncalibrated: scores are raw");
   if (vadLabel) parts.push(vadLabel);
   modelEl.textContent = `Model: ${parts.join(" · ")}`;
 }
 
 function render(next) {
   syncPanel.onCaptureChange(next.startedAt);
+  if (view.status !== "loading" && (next.status === "active") !== (view.status === "active")) {
+    heldUntil = performance.now() + HOLD_MS;
+    setTimeout(renderNow, HOLD_MS + 50);
+  }
   const sourceChanged = next.tabId !== view.tabId || next.status !== view.status;
   view = {...next, entries: next.entries ?? [], transcripts: next.transcripts ?? []};
   renderNow();
@@ -338,7 +346,7 @@ function exportTimeline(kind) {
 }
 
 function exportTranscript(kind) {
-  const transcripts = view.transcripts ?? [];
+  const transcripts = view.transcripts;
   if (!transcripts.length) return;
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
   if (kind === "txt") {
@@ -362,7 +370,7 @@ function exportTranscript(kind) {
 
 function appendTranscriptTurn(turn) {
   if (!turn) return;
-  const current = view.transcripts ?? [];
+  const current = view.transcripts;
   if (turn.clientTurnId && current.some(t => t.clientTurnId === turn.clientTurnId)) return;
   view = {...view, transcripts: [...current, turn]};
 }
@@ -400,38 +408,38 @@ chrome.tabs.onUpdated.addListener((tabId, changes) => {
 });
 
 button.addEventListener("click", async () => {
-  if (busy) return;
+  if (busy || performance.now() < heldUntil) return;
   busy = true;
   button.disabled = true;
   backendSelect.disabled = true;
   let next = view;
   try {
     if (view.status === "active") {
+      button.textContent = "Finalizing…";  // broadcasts are ignored while busy, so show it here
+      statusLabel.textContent = "Stopping";
       next = await send("stop");
+      // The capture was already gone (its document crashed): this panel holds the only copy of the call.
+      if (!next.error && !Number.isFinite(next.startedAt)) {
+        next = {...view, status: "idle", finalizing: false, note: "Analysis had already stopped."};
+      }
     } else {
       button.textContent = "Starting analysis…";
-      const [[tab], stored] = await Promise.all([
-        chrome.tabs.query({active: true, currentWindow: true}),
-        chrome.storage.local.get({
-          micDeviceId: null,
-          transcriptionEnabled: true,
-          micEnabled: true,
-          customerLocale: "en-US",
-          agentLocale: "en-US",
-        }),
-      ]);
+      const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
       next = await send("start", {
         tabId: tab?.id,
         backend: backendSelect.value,
         transcription: {
-          micDeviceId: stored.micDeviceId ?? txMicDeviceId ?? null,
+          micDeviceId: txMicDeviceId,
           transcriptionEnabled: txEnabledInput.checked,
           micEnabled: txMicInput.checked,
-          customerLocale: txCustomerLocale.value || stored.customerLocale || "en-US",
-          agentLocale: txAgentLocale.value || stored.agentLocale || "en-US",
+          customerLocale: txCustomerLocale.value,
+          agentLocale: txAgentLocale.value,
         },
       });
     }
+    // The reply is only an error (nothing started, or Stop got no answer): keep the call on screen.
+    // Its history may be the only copy, and its startedAt lets a pending sync go on.
+    if (next.error && !Number.isFinite(next.startedAt)) next = {...view, error: next.error};
   } catch (error) {
     next = {...view, error: error.message};
   } finally {

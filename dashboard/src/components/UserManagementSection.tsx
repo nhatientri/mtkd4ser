@@ -9,7 +9,6 @@ interface UserManagementSectionProps {
   onRoleChange: (target: UserOut, newRole: UserRole) => void;
   onToggleActive: (target: UserOut) => void;
   onResetPassword: (target: UserOut, newPassword: string) => Promise<boolean>;
-  onValidationError: (message: string) => void;
 }
 
 /** Admin section for creating RBAC users, toggling status/role, and resetting passwords. */
@@ -21,7 +20,6 @@ export function UserManagementSection({
   onRoleChange,
   onToggleActive,
   onResetPassword,
-  onValidationError,
 }: UserManagementSectionProps) {
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
@@ -32,6 +30,7 @@ export function UserManagementSection({
   const [resetTarget, setResetTarget] = useState<UserOut | null>(null);
   const [resetPassword, setResetPassword] = useState("");
   const [resetConfirm, setResetConfirm] = useState("");
+  const [mismatch, setMismatch] = useState(false);
 
   // Bring the reset form (under the user table) into view, with the cursor in its first field.
   useEffect(() => {
@@ -42,6 +41,7 @@ export function UserManagementSection({
     setResetTarget(target);
     setResetPassword("");
     setResetConfirm("");
+    setMismatch(false);
   };
 
   const handleCreateSubmit = async (e: FormEvent) => {
@@ -51,6 +51,7 @@ export function UserManagementSection({
       setEmail("");
       setFullName("");
       setPassword("");
+      setRole("agent"); // the next account must not become an admin by leftover choice
     }
   };
 
@@ -58,10 +59,8 @@ export function UserManagementSection({
     e.preventDefault();
     const target = resetTarget;
     if (!target) return;
-    if (resetPassword !== resetConfirm) {
-      onValidationError("The two passwords do not match.");
-      return;
-    }
+    setMismatch(resetPassword !== resetConfirm);
+    if (resetPassword !== resetConfirm) return;
     const ok = await onResetPassword(target, resetPassword);
     if (ok) openResetForm(null);
   };
@@ -94,6 +93,7 @@ export function UserManagementSection({
             id="new-user-email"
             type="email"
             required
+            autoComplete="off"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
@@ -107,6 +107,7 @@ export function UserManagementSection({
             type="password"
             required
             minLength={8}
+            autoComplete="new-password"
             placeholder="Min. 8 chars"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -175,7 +176,7 @@ export function UserManagementSection({
                     className={`rounded-full px-2 py-0.5 text-xs font-medium ${
                       u.is_active
                         ? "bg-emerald-100 text-emerald-700"
-                        : "bg-slate-100 text-slate-500"
+                        : "bg-slate-100 text-slate-600"
                     }`}
                   >
                     {u.is_active ? "Active" : "Disabled"}
@@ -261,6 +262,11 @@ export function UserManagementSection({
               Cancel
             </button>
           </div>
+          {mismatch && (
+            <p role="alert" className="text-sm text-red-700 sm:col-span-3">
+              The two passwords do not match.
+            </p>
+          )}
         </form>
       )}
     </section>

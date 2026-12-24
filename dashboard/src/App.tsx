@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { AlertProvider } from "./context/AlertContext";
 import { AuthProvider, useAuth } from "./context/AuthContext";
@@ -12,8 +12,9 @@ import { SessionDetailPage } from "./pages/SessionDetailPage";
 import { SessionsPage } from "./pages/SessionsPage";
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { user, loading, serverUnreachable, retryVerify } = useAuth();
+  const { user, loading, serverUnreachable, retryVerify, logout } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   if (serverUnreachable) {
     return (
       <div role="alert" className="min-h-screen flex flex-col items-center justify-center gap-3 text-sm text-slate-600">
@@ -24,6 +25,18 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
           className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
         >
           Retry
+        </button>
+        {/* On a shared computer, the next person must not be signed in as this one by Retry, nor land
+            on this one's page: go to /login first, as Layout does. */}
+        <button
+          type="button"
+          onClick={() => {
+            navigate("/login", { replace: true });
+            logout();
+          }}
+          className="font-semibold text-indigo-600 underline"
+        >
+          Sign out
         </button>
       </div>
     );

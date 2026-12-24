@@ -88,7 +88,7 @@ class EmotionEvent(Base):
     session_id: Mapped[str] = mapped_column(String(36), ForeignKey("sessions.id", ondelete="CASCADE"), index=True)
     start_s: Mapped[float] = mapped_column(Float, nullable=False)
     end_s: Mapped[float] = mapped_column(Float, nullable=False)
-    state: Mapped[str] = mapped_column(String(32), nullable=False)  # emotion | uncertain | no-speech | skipped (model busy)
+    state: Mapped[str] = mapped_column(String(32), nullable=False)  # emotion | uncertain | no-speech | skipped (model busy or failed)
     emotion: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     # Model probability of `emotion` for this window (see schemas.EmotionEventIn).
     confidence: Mapped[float | None] = mapped_column(Float, nullable=True)

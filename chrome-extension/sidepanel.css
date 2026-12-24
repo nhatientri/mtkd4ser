@@ -11,7 +11,7 @@
   --happiness: #FFD166;
   --neutral: #E6E8EB;
   --sadness: #8AB4FF;
-  --none: #2a3631;
+  --none: #5f756a;
 }
 
 body { margin: 0; padding: 16px; min-width: 260px; }
@@ -33,6 +33,7 @@ main { display: grid; gap: 12px; }
 .now { min-height: 100px; }
 #emotion { font-size: 28px; line-height: 1.1; letter-spacing: -.04em; margin: 0 0 6px; font-weight: 650; }
 #emotion[data-kind="uncertain"], #emotion[data-kind="no-speech"] { color: var(--muted); }
+#capture-error { color: #ffd9d4; font-size: 12px; margin: 0; }
 #detail, .muted { color: var(--muted); font-size: 12px; margin: 0; }
 #capture-source { margin-bottom: 6px; overflow-wrap: anywhere; }
 .small { font-size: 11px; margin: 8px 0 0; }
@@ -55,7 +56,7 @@ main { display: grid; gap: 12px; }
 [data-kind="sadness"] { --kind: var(--sadness); }
 .timeline i[data-kind]:not([data-kind="uncertain"]):not([data-kind="no-speech"]),
 .legend i[data-kind]:not([data-kind="uncertain"]):not([data-kind="no-speech"]) { background: var(--kind); }
-.timeline i[data-kind="skipped"], .legend i[data-kind="skipped"] { background: transparent; outline: 1px dashed #52685b; outline-offset: -1px; }
+.timeline i[data-kind="skipped"], .legend i[data-kind="skipped"] { background: transparent; outline: 1px dashed #6a8175; outline-offset: -1px; }
 .timeline i[data-kind="uncertain"], .legend i[data-kind="uncertain"] {
   background: repeating-linear-gradient(135deg, #8c9c92 0 2px, #3a4a43 2px 4px);
 }
@@ -93,7 +94,7 @@ details[open] .sync-heading::before { content: "▾ "; }
 #sync-auth-status { margin-top: 0; }
 .sync-alert { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-size: 12px; font-weight: 600; color: #ffd9d4; background: #3e1d1a; border: 1px solid var(--anger); }
 .sync-alert span { flex: 1; }
-.sync-alert-dismiss { background: none; border: none; color: inherit; font-size: 16px; line-height: 1; cursor: pointer; padding: 0 2px; }
+.sync-alert-dismiss { background: none; border: none; color: inherit; font-size: 16px; line-height: 1; cursor: pointer; padding: 0 2px; width: auto; flex: none; }
 
 .tx-card { padding: 12px 14px; }
 .tx-head { margin-bottom: 8px; }

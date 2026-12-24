@@ -12,14 +12,9 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 # A full 2000-window batch is well under 1 MB of JSON.
 MAX_BODY_BYTES = 2 * 1024 * 1024
-
-
-class _TooLarge(HTTPException):
-    """An HTTPException, because FastAPI's body parser turns any other error into a 400; this one
-    passes through and is rendered as a 413."""
-
-    def __init__(self) -> None:
-        super().__init__(status_code=413, detail="Request body too large")
+# Sign-in and account forms are tiny. They are also open to anonymous clients, and parsing 2 MB of
+# made-up fields holds up every other request for most of a second.
+MAX_AUTH_BODY_BYTES = 64 * 1024
 
 
 class BodySizeLimitMiddleware:
@@ -37,34 +32,25 @@ class BodySizeLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
+        limit = MAX_AUTH_BODY_BYTES if scope["path"].startswith("/api/auth/") else MAX_BODY_BYTES
         declared = dict(scope.get("headers") or []).get(b"content-length")
-        if declared is not None and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+        if declared is not None and declared.isdigit() and int(declared) > limit:
             await self._reject(send)
             return
 
         received = 0
-        response_started = False
 
         async def limited_receive() -> Message:
             nonlocal received
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > MAX_BODY_BYTES:
-                    raise _TooLarge
+                if received > limit:
+                    # An HTTPException, because FastAPI's body parser turns any other error into a 400.
+                    raise HTTPException(status_code=413, detail="Request body too large")
             return message
 
-        async def tracking_send(message: Message) -> None:
-            nonlocal response_started
-            if message["type"] == "http.response.start":
-                response_started = True
-            await send(message)
-
-        try:
-            await self.app(scope, limited_receive, tracking_send)
-        except _TooLarge:
-            if not response_started:
-                await self._reject(send)
+        await self.app(scope, limited_receive, send)
 
     @staticmethod
     async def _reject(send: Send) -> None:
@@ -134,9 +120,10 @@ class LoginThrottle:
 
     def succeeded(self, account: str, client: str) -> None:
         """The password was right: forget this pair's failures and take back the attempt's count."""
+        (pair, _), (address, _) = self._keys(account, client)
         with self._lock:
-            self._failures.pop(f"pair:{account}|{client}", None)
-            times = self._failures.get(f"client:{client}")
+            self._failures.pop(pair, None)
+            times = self._failures.get(address)
             if times:
                 times.pop()
 

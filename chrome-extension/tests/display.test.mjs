@@ -28,7 +28,7 @@ test("never shows a held label as confident while another class leads", () => {
   const s = new Smoother({threshold: 0.5, hold: 2});
   s.update([0.03, 0.03, 0.9, 0.04]);
   const out = s.update([0.9, 0.03, 0.03, 0.04]);
-  assert.ok(!(out.state === "emotion" && out.label === "neutral" && out.confidence < 0.5));
+  assert.ok(!(out.state === "emotion" && out.label === "neutral" && out.probs[2] < 0.5));
 });
 
 test("abstain uses the newest window, not the EMA, so a confident change is not hidden", () => {
@@ -65,7 +65,6 @@ test("timeline summary, CSV and SRT", () => {
   t.add({start: 4, end: 8, state: "emotion", label: "anger", raw: ANGER, smoothed: ANGER}); // stale, out of order
   t.add({start: 10, end: 14, state: "skipped", label: null, raw: null, smoothed: null});
   const summary = t.summary();
-  assert.equal(summary.speechWindows, 4);
   assert.equal(summary.skippedWindows, 1);
   assert.ok(Math.abs(summary.share.neutral - 2 / 4) < 1e-9);
 

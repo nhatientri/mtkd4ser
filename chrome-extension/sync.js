@@ -17,7 +17,7 @@ export const MAX_TRANSCRIPT_BATCH_BYTES = 900_000;
 const MAX_DURATION_S = 86_400;
 // backend/app/schemas.py TranscriptTurnIn.text max_length: a longer turn is cut, not refused (a 422
 // would drop the whole turn).
-export const MAX_TURN_TEXT_CHARS = 4000;
+const MAX_TURN_TEXT_CHARS = 4000;
 const textEncoder = new TextEncoder();
 const SYNC_STORAGE_DEFAULTS = {
   baseUrl: DEFAULT_SYNC_URL,
@@ -31,7 +31,7 @@ const SYNC_STORAGE_DEFAULTS = {
   user: null,
   // See syncSession in sync-panel.js for pending creation and upload states.
   syncSession: null,
-  // `startedAt` of the capture whose session ended while it was still running (see sync-panel.js).
+  // `startedAt` of the last capture whose sync is over (see sync-panel.js).
   endedCaptureStartedAt: null,
   // Shared across panels, independent of each panel's pending session.
   stoppedCapture: null,
@@ -148,9 +148,6 @@ export function pendingEvents(entries, sentKeys, kept = []) {
  * Convert a local ChannelTranscriber turn into a FastAPI TranscriptTurnIn payload.
  */
 export function turnToPayload(turn) {
-  if (turn && "client_turn_id" in turn && !("clientTurnId" in turn)) {
-    return turn;
-  }
   const startMs = Number.isFinite(turn?.startMs) ? Math.max(0, Math.round(turn.startMs)) : turn?.startMs;
   const endMs = Number.isFinite(turn?.endMs) ? Math.max(0, Math.round(turn.endMs)) : turn?.endMs;
   let text = (typeof turn?.text === "string" ? turn.text : String(turn?.text ?? "")).trim();
@@ -170,7 +167,7 @@ export function turnToPayload(turn) {
 /**
  * Transcript turns the server has not acknowledged yet, ordered by capture-relative timestamp.
  */
-export function pendingTurns(turns = [], sentTurnIds = new Set(), kept = []) {
+export function pendingTurns(turns, sentTurnIds, kept) {
   const byId = new Map();
   for (const payload of [...kept, ...turns.map(turn => turnToPayload(turn))]) {
     const id = payload?.client_turn_id;
@@ -281,12 +278,17 @@ export class EnterpriseSyncClient {
       throw new SyncError("Cannot reach the sync server.", {offline: true, cause: error});
     }
 
-    const text = await response.text().catch(() => "");
+    const text = await response.text().catch(error => {
+      // The request may have been carried out, but its answer was lost: retry, as for no answer.
+      if (response.ok) throw new SyncError("Cannot reach the sync server.", {offline: true, cause: error});
+      return "";
+    });
     let data = null;
     try {
       data = text ? JSON.parse(text) : null;
     } catch {
-      data = null;
+      // E.g. a proxy's maintenance page: not an answer to this request, so nothing was acknowledged.
+      if (response.ok) throw new SyncError("The sync server gave an unexpected answer.", {offline: true});
     }
     if (!response.ok) {
       throw new SyncError(extractErrorDetail(data, response.status), {
@@ -348,12 +350,11 @@ export class EnterpriseSyncClient {
     });
   }
 
-  /** End the session. Sends optional finite duration_s / speech_s when provided. */
-  async completeSession(sessionId, {durationS, speechS} = {}) {
+  /** End the session. Sends duration_s when it is known. */
+  async completeSession(sessionId, {durationS} = {}) {
     const body = {};
     // The server refuses durations over 24 h (schemas.py Seconds) and the session would stay active.
     if (Number.isFinite(durationS) && durationS >= 0) body.duration_s = Math.min(durationS, MAX_DURATION_S);
-    if (Number.isFinite(speechS) && speechS >= 0) body.speech_s = Math.min(speechS, MAX_DURATION_S);
     return this._request(`/api/sessions/${encodeURIComponent(sessionId)}/complete`, {method: "POST", body});
   }
 }

@@ -31,9 +31,9 @@ export function Layout() {
     }`;
 
   return (
-    <div className="min-h-screen flex bg-slate-50">
-      {/* Sidebar */}
-      <aside className="w-64 shrink-0 border-r border-slate-200 bg-white flex flex-col">
+    <div className="min-h-screen flex flex-col md:flex-row bg-slate-50">
+      {/* Sidebar: above the page on a narrow screen (a phone, or a laptop zoomed in to 300-400%). */}
+      <aside className="w-full border-b border-slate-200 bg-white flex flex-col md:sticky md:top-0 md:h-screen md:w-64 md:shrink-0 md:overflow-y-auto md:border-b-0 md:border-r">
         <div className="p-5 border-b border-slate-200">
           <div className="flex items-center gap-2.5">
             <div className="h-9 w-9 rounded-lg bg-indigo-600 text-white flex items-center justify-center">
@@ -140,16 +140,19 @@ export function Layout() {
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
         {latestToast && (
-          <div role="alert" className="bg-red-600 text-white px-6 py-3 flex items-center justify-between gap-4 shadow-sm">
+          <div role="alert" className="sticky top-0 z-10 bg-red-600 text-white px-4 md:px-6 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 shadow-sm">
             <div className="flex items-center gap-3 text-sm">
               <AlertTriangle className="h-5 w-5 shrink-0" />
               <div>
-                <span className="font-semibold">Live Escalation Alert:</span>{" "}
+                <span className="font-semibold">Escalation Alert:</span>{" "}
                 <span className="capitalize">{latestToast.emotion}</span> detected at{" "}
                 {formatPercent(latestToast.confidence)} confidence in{" "}
+                {/* In a new tab: the alert may arrive in the middle of a QA review, whose notes would be lost. */}
                 <Link
                   to={`/sessions/${latestToast.session_id}`}
-                  className="underline font-medium hover:text-red-100"
+                  target="_blank"
+                  title="Opens in a new tab"
+                  className="underline font-medium hover:text-red-100 [overflow-wrap:anywhere]"
                 >
                   {latestToast.session_title || latestToast.session_id}
                 </Link>{" "}
@@ -157,8 +160,8 @@ export function Layout() {
                 {formatDuration(latestToast.window_end_s)})
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <AlertAckButton alert={latestToast} variant="onRed" />
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertAckButton key={latestToast.id} alert={latestToast} variant="onRed" />
               <button
                 type="button"
                 onClick={dismissToast}
@@ -171,7 +174,7 @@ export function Layout() {
           </div>
         )}
 
-        <main className="flex-1 p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 md:p-6 lg:p-8 max-w-7xl w-full mx-auto">
           <Outlet />
         </main>
       </div>

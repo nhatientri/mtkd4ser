@@ -68,13 +68,11 @@ export class Smoother {
       this.pendingCount = 0;
     }
 
-    const confidence = this.ema[this.shown];
     // Also "Uncertain" while a switch is pending: the held label is no longer the EMA's leader.
     const uncertain = Math.max(...probs) < this.threshold || leader !== this.shown;
     return {
       state: uncertain ? "uncertain" : "emotion",
       label: uncertain ? null : this.labels[this.shown],
-      confidence,
       probs: this.ema,
     };
   }

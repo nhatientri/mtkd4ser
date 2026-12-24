@@ -20,7 +20,7 @@ export const STATE_LABEL: Record<EventState, string> = {
   emotion: "Emotion",
   uncertain: "Uncertain",
   "no-speech": "No speech",
-  skipped: "Skipped (model busy)",
+  skipped: "Skipped (model busy or failed)",
 };
 
 export interface UserOut {

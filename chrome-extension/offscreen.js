@@ -77,10 +77,12 @@ function channelStatusHandler(current, channel) {
       ...previous,
       status: info.status,
       // Keep the error that ended the channel ("no-speech", "network", ...) next to "ended".
-      error: info.status === "ended" ? (info.error ?? previous?.error) : info.error,
+      error: info.status === "ended" ? previous?.error : info.error,
       ...(endedEarly ? {enabled: false} : {}),
     };
     if (current.stopping) return;
+    // Nobody listens to the microphone any more: let it go, so Chrome stops showing it in use.
+    if (endedEarly && channel === "agent") current.micStream?.getTracks().forEach(track => track.stop());
     refreshTranscriptionMode(current);
     broadcast({event: "status", view: snapshot()});
   };
@@ -111,16 +113,12 @@ async function stop(current, note = "Analysis stopped.") {
     current.customerTranscriber?.stopAndDrain(DRAIN_TIMEOUT_MS).catch(() => {}),
     current.agentTranscriber?.stopAndDrain(DRAIN_TIMEOUT_MS).catch(() => {}),
   ]);
-  current.drained = true;
 
   current.stream?.getTracks().forEach(track => track.stop());
   current.asrCloneTrack?.stop();
   current.micStream?.getTracks().forEach(track => track.stop());
 
-  const rawDurationS = Number.isFinite(current.originPerfMs)
-    ? (current.stopPerfMs - current.originPerfMs) / 1000
-    : 0;
-  const durationS = Math.max(0, Number.isFinite(rawDurationS) ? rawDurationS : 0);
+  const durationS = Math.max(0, (current.stopPerfMs - current.originPerfMs) / 1000);
 
   const finished = snapshot();
   session = undefined;
@@ -154,15 +152,21 @@ function record(current, entry, display) {
   badge(display);
 }
 
+function recordSkipped(current, skipped) {
+  const entry = current.timeline.add(skipped);
+  broadcast({event: "window", entry, current: view.current, summary: current.timeline.summary()});
+}
+
 async function analyse(current, {samples, endFrame, rate}) {
   if (session !== current || current.stopping) return;
   const start = (endFrame - samples.length) / rate;
   const end = endFrame / rate;
+  // A window without a result (the model was busy or failed) stays in the timeline as a gap.
+  const skipped = {start, end, state: "skipped", label: null, raw: null, smoothed: null};
   // Lock synchronously before the first await (resample / async Silero VAD) so overlapping windows
   // are skipped in time order instead of racing through speechGate() or clobbering newer entries.
-  if (current.busy || current.request) {
-    const entry = current.timeline.add({start, end, state: "skipped", label: null, raw: null, smoothed: null});
-    broadcast({event: "window", entry, current: view.current, summary: current.timeline.summary()});
+  if (current.busy) {
+    recordSkipped(current, skipped);
     return;
   }
   current.busy = true;
@@ -172,7 +176,7 @@ async function analyse(current, {samples, endFrame, rate}) {
     const gate = await vadGate.speechGate(audio, MODEL_RATE);
     if (session !== current || current.stopping) return;
     const nextVad = vadGate.status();
-    if (nextVad.mode !== current.vad?.mode || nextVad.fallbackReason !== current.vad?.fallbackReason) {
+    if (nextVad.mode !== current.vad?.mode) {
       current.vad = nextVad;
       broadcast({event: "status", view: snapshot()});  // e.g. a mid-call fallback to the energy gate
     }
@@ -193,8 +197,13 @@ async function analyse(current, {samples, endFrame, rate}) {
     record(current, {start, end, state: display.state, label: display.label, raw,
       smoothed: display.probs ? [...display.probs] : null}, display);
   } catch (error) {
-    if (session === current && !current.stopping && !(error instanceof BusyError)) {
+    if (session !== current || current.stopping) return;
+    if (error instanceof BusyError) {
+      recordSkipped(current, skipped);
+    } else {
+      current.timeline.add(skipped);  // the status update below carries the whole timeline
       setView({...view, status: "active", error: error.message});
+      badge({state: "skipped"});  // with the panel closed, an old emotion would look current
     }
   } finally {
     clearTimeout(timeout);
@@ -222,9 +231,7 @@ async function start({streamId, tabId, backend = DEFAULT_BACKEND, transcription 
     tabId,
     timeline: new Timeline(LABELS),
     originPerfMs: performance.now(),
-    clockRefined: false,
     transcripts: [],
-    drained: false,
     transcription: {
       mode: "ser-only",
       customer: {
@@ -242,6 +249,8 @@ async function start({streamId, tabId, backend = DEFAULT_BACKEND, transcription 
   session = current;
   // Forget the previous call before anything can stop this one: a capture that ends during startup
   // must not come back carrying the last call's startedAt (sync-panel would take it for that call).
+  // Only a start that fails outright brings it back, below: its history may be the only copy.
+  const previous = view;
   view = {status: "idle", finalizing: false, transcripts: []};
   try {
     // 1. Chrome's single-use stream ID expires quickly. Redeem it and restore playback BEFORE
@@ -279,11 +288,8 @@ async function start({streamId, tabId, backend = DEFAULT_BACKEND, transcription 
     if (session !== current || current.stopping) return snapshot();
     current.worklet = new AudioWorkletNode(current.context, "pcm-window");
     current.worklet.port.onmessage = ({data}) => {
-      if (data?.type === "clock") {
-        if (!current.clockRefined && Number.isFinite(data.total) && Number.isFinite(data.rate) && data.rate > 0) {
-          current.clockRefined = true;
-          current.originPerfMs = performance.now() - (data.total / data.rate) * 1000;
-        }
+      if (data.type === "clock") {  // sent once, before the first sample
+        current.originPerfMs = performance.now();
         return;
       }
       return analyse(current, data);
@@ -298,11 +304,10 @@ async function start({streamId, tabId, backend = DEFAULT_BACKEND, transcription 
 
     // 4. Start on-device ASR channels in separate isolated try/catch blocks (never call install() here).
     // Capped at the Stop press, so turns committed during the drain never end after the call.
-    const getElapsedMs = () => Number.isFinite(current.originPerfMs)
-      ? Math.max(0, Math.round(Math.min(performance.now(), current.stopPerfMs ?? Infinity) - current.originPerfMs))
-      : 0;
+    const getElapsedMs = () =>
+      Math.max(0, Math.round(Math.min(performance.now(), current.stopPerfMs ?? Infinity) - current.originPerfMs));
     const onTurn = turn => {
-      if (session !== current || current.drained) return;
+      if (session !== current) return;
       current.transcripts.push(turn);
       broadcast({event: "transcript", turn, transcription: current.transcription});
     };
@@ -355,7 +360,7 @@ async function start({streamId, tabId, backend = DEFAULT_BACKEND, transcription 
     if (!customerReady && current.transcription.agent.status === "starting") {
       current.transcription.agent = {enabled: false, status: "skipped", locale: txConfig.agentLocale};
     }
-    if (txConfig.transcriptionEnabled && txConfig.micEnabled && customerReady) {
+    if (customerReady && txConfig.micEnabled) {
       try {
         const agentAvail = await checkLocalAsr(txConfig.agentLocale);
         if (session !== current || current.stopping) return snapshot();
@@ -398,9 +403,9 @@ async function start({streamId, tabId, backend = DEFAULT_BACKEND, transcription 
           };
           micTrack.addEventListener("ended", () => {
             if (session !== current || current.stopping) return;
-            const agentTx = current.agentTranscriber;
-            current.agentTranscriber = null;
-            Promise.resolve(agentTx?.stopAndDrain(DRAIN_TIMEOUT_MS)).catch(() => {}).finally(() => {
+            // Stays on `current` until drained, so a Stop meanwhile waits for the agent's last words.
+            transcriber.stopAndDrain(DRAIN_TIMEOUT_MS).catch(() => {}).finally(() => {
+              current.agentTranscriber = null;
               current.micStream?.getTracks().forEach(t => t.stop());
               current.micStream = null;
               if (session === current && !current.stopping) {
@@ -438,7 +443,7 @@ async function start({streamId, tabId, backend = DEFAULT_BACKEND, transcription 
   } catch (error) {
     if (session !== current) return snapshot();
     await stop(current);
-    setView({status: "idle", finalizing: false, error: error.message});
+    setView({...previous, status: "idle", finalizing: false, error: error.message});
   }
   return snapshot();
 }

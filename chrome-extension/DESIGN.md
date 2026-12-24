@@ -1,6 +1,6 @@
 # Speech Emotion in Chrome: design brief (v0.2)
 
-Status: Phases 0–3 built and checked in Chrome as of 2026-12-02, including an automated test with real tab capture. In-browser inference is the default. Phase 4 (evaluation on real web audio) is next. This brief merges three earlier drafts. Reviewers: please push back on the **open questions** at the end.
+Status: Phases 0–3 built and checked in Chrome as of 2026-12-02, including an automated test with real tab capture. In-browser inference is the default. Phase 4 (evaluation on real web audio) has started, see EVALUATION.md. This brief merges three earlier drafts. Reviewers: please push back on the **open questions** at the end.
 
 ## 1. What it is
 
@@ -25,7 +25,7 @@ A Chrome extension that listens to the current tab's audio (a video, a podcast) 
 tab audio (tabCapture → offscreen document, native rate, playback untouched)
   → AudioWorklet: 6 s window every 2 s
   → resample to 16 kHz (windowed sinc, ~17 ms per window)
-  → speech gate: energy rule, ≥ 1 s of speech, else "No speech"
+  → speech gate: Silero VAD (energy rule if it cannot load), ≥ 1 s of speech, else "No speech"
   → trim to the speech span (first to last speech run, ±0.25 s)
   → Predictor: ONNX in the browser (default, single-threaded WASM) | local Python server
   → softmax(scores / T) → EMA (α 0.4) → hysteresis (2 windows)
@@ -67,7 +67,7 @@ Automated tab test: real capture of a 99.5 s track of labelled dev clips, the in
 - Raw per-window accuracy 25/34; displayed label 17/23, with 11 windows "Uncertain".
 - Silence showed as No speech, and there were no errors.
 - The displayed label lags a change by ~2–4 s.
-- The only step it can't cover is the activeTab grant from a real toolbar click. That needs a human click, so the test used a Chrome testing switch instead.
+- The only step it can't cover is the activeTab grant from a real toolbar click. That test used a Chrome testing switch instead; `tools/replay/acceptance.mjs` covers it with a real OS keystroke (EVALUATION.md, section 1).
 - **WebGPU** currently fails on this graph in onnxruntime-web (a ScatterND kernel with a zero-sized tensor).
 
 ### UI
@@ -83,7 +83,7 @@ Automated tab test: real capture of a 99.5 s track of labelled dev clips, the in
 ### Privacy
 - Raw audio never leaves the browser and is never stored or exported.
 - On-device transcription enforces `processLocally = true` fail-closed (no cloud ASR fallback).
-- Enterprise Sync is disabled by default; when enabled, emotion metadata syncs and on-device transcripts sync only when explicitly opted in (`syncTranscripts: false` default). The opt-in is locked for the whole call, from its start (also when the agent signs in partway through). Only the boolean preference is saved to `chrome.storage.local`; transcript text and unsent turns stay in memory and are never written to disk.
+- Enterprise Sync is disabled by default; when enabled, emotion metadata syncs and on-device transcripts sync only when explicitly opted in (`syncTranscripts: false` default). It can be ticked only while signed in, and it is cleared when a different agent signs in. The opt-in is locked for the whole call, from its start (also when the agent signs in partway through). Only the boolean preference is saved to `chrome.storage.local`; transcript text and unsent turns stay in memory and are never written to disk. So only the panel that recorded a call can send its turns: if another open panel finishes that call first after an outage, the unsent ones are not uploaded.
 - Local history and pending transcripts live in memory until the next session.
 - Permissions: `tabCapture`, `offscreen`, `sidePanel`, `activeTab`, `storage`, plus host access to `127.0.0.1`/`localhost` only.
 
@@ -92,11 +92,12 @@ Automated tab test: real capture of a 99.5 s track of labelled dev clips, the in
 | Phase | Content | Status |
 |---|---|---|
 | 0 | ONNX export, parity tests, browser latency trial | Done: WASM ×4 would pass, but isolation breaks capture; shipped single-threaded (~1.2 s per window) |
-| 1 | Side panel, sliding windows, trimming gate, smoothing, timeline, export, push updates, badge | Built; tested in Chrome with real tab capture; the real toolbar click still needs a manual check |
+| 1 | Side panel, sliding windows, trimming gate, smoothing, timeline, export, push updates, badge | Built; tested in Chrome with real tab capture, started by a real OS keystroke |
 | 2 | Temperature and abstain threshold from dev | Done (numbers above) |
 | 3 | In-browser backend behind the same interface | Done; it is the default |
-| 4 | Tab-replay of held-out clips (target: within 2 pp of offline UR), a small hand-labelled set of real web clips, flips per minute before/after smoothing | To do |
-| 5 | Native Messaging launcher, learned VAD (Silero), language-ID warning | Optional |
+| 4 | Tab-replay of held-out clips (target: within 2 pp of offline UR), a small hand-labelled set of real web clips, flips per minute before/after smoothing | Started (first dev replay in CHANGE17) |
+| 5 | Learned VAD (Silero) | Done (CHANGE18) |
+| 6 | Native Messaging launcher, language-ID warning | Optional |
 
 ## 4. Open questions for reviewers
 
@@ -104,7 +105,7 @@ Automated tab test: real capture of a 99.5 s track of labelled dev clips, the in
 2. Are EMA plus hysteresis enough against flicker, or is a small temporal model over window embeddings (or an HMM over labels) worth it?
 3. Calibration uses whole dev utterances, but the extension sees VAD-trimmed spans from a continuous stream. Should T and the threshold be refitted on sliding windows over concatenated dev audio?
 4. Would per-class thresholds or conformal prediction sets ("anger or neutral") be more useful than one "Uncertain" state?
-5. The energy gate passes steady music. Is a learned VAD worth its cost, and should "music" be its own state?
+5. Silero VAD replaced the energy gate, which passed steady music. Should "music" be its own state?
 6. Is 4-class acted-speech SER useful enough on real web audio to show live at all? What wording avoids overclaiming?
 7. Are there MV3 pitfalls with tabCapture + offscreen + side panel (service-worker suspension, tab switches, DRM audio that captures as silence)?
 8. Ethics: is labelling the emotion of the person on screen acceptable, and what cues (wording, consent, an always-visible "listening" state) are needed?

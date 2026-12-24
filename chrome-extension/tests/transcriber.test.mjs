@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import {setTimeout as sleep} from "node:timers/promises";
 import {
   ChannelTranscriber,
@@ -70,17 +71,9 @@ test("ChannelTranscriber fails closed when available() is not 'available'", asyn
       static async available() { return availability; }
       constructor() { constructed = true; }
     }
-    const statuses = [];
-    const tx = new ChannelTranscriber({
-      speaker: "customer",
-      locale: "en-US",
-      RecognitionCtor: MockRecognition,
-      onStatus: s => statuses.push(s),
-    });
+    const tx = new ChannelTranscriber({speaker: "customer", locale: "en-US", RecognitionCtor: MockRecognition});
     await assert.rejects(tx.start({id: "track"}), /unavailable/);
     assert.equal(constructed, false);
-    assert.equal(tx.started, false);
-    assert.equal(statuses.at(-1)?.status, "unavailable");
   }
 });
 
@@ -318,4 +311,14 @@ test("ChannelTranscriber keeps interim words when Chrome ends the recognition on
   assert.equal(statuses.at(-1), "ended");
   await tx.stopAndDrain(10);  // nothing left to commit, and stop() is not called again
   assert.equal(turns.length, 1);
+});
+
+test("every language select offers exactly the locales the extension transcribes", () => {
+  // offscreen.js replaces any other value with en-US, so an extra option would be transcribed wrongly.
+  const read = file => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+  const selects = (read("sidepanel.html") + read("permissions.html")).match(/<select[\s\S]*?<\/select>/g)
+    .map(html => [...html.matchAll(/<option value="([a-z]{2}-[A-Z]{2})"/g)].map(m => m[1]))
+    .filter(values => values.length > 0);
+  assert.equal(selects.length, 3);
+  for (const values of selects) assert.deepEqual(values.sort(), [...SUPPORTED_ASR_LOCALES].sort());
 });

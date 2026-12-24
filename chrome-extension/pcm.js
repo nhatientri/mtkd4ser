@@ -26,7 +26,7 @@ class PCMWindowProcessor extends AudioWorkletProcessor {
   process(inputs) {
     if (!this.clockSent) {
       this.clockSent = true;
-      this.port.postMessage({type: "clock", total: this.total, rate: sampleRate});
+      this.port.postMessage({type: "clock"});  // before the first sample: the capture clock starts here
     }
     const channels = inputs[0];
     if (!channels.length) return true;

@@ -7,6 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
 
 from app.config import settings
 from app.database import init_db
@@ -44,6 +45,13 @@ async def validation_error_handler(_: Request, exc: RequestValidationError) -> J
     """
     errors = [{"loc": list(e.get("loc", ())), "msg": e.get("msg", ""), "type": e.get("type", "")} for e in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": errors})
+
+
+@app.exception_handler(DataError)
+async def data_error_handler(_: Request, _exc: DataError) -> JSONResponse:
+    """A value PostgreSQL cannot store or compare (a NUL in a path id, an offset past bigint) is the
+    client's mistake, not a server error. Request bodies are already checked by the schemas."""
+    return JSONResponse(status_code=422, content={"detail": [{"loc": [], "msg": "a value is out of range", "type": "data_error"}]})
 
 
 # Added before CORS so that CORS is the outer layer and a 413 still carries CORS headers.

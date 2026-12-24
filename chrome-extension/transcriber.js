@@ -4,7 +4,7 @@
 
 export const SUPPORTED_ASR_LOCALES = ["en-US", "en-GB", "fr-FR", "vi-VN"];
 
-export function getSpeechRecognitionCtor() {
+function getSpeechRecognitionCtor() {
   return globalThis.SpeechRecognition ?? null;
 }
 
@@ -58,12 +58,11 @@ export class ChannelTranscriber {
     this.RecognitionCtor = RecognitionCtor;
     this.onTurn = onTurn;
     this.onStatus = onStatus;
-    this.started = false;
     this.ended = false;
     this.recognition = null;
     this._pending = new Map();
     this._seq = 0;
-    this._endWaiters = [];
+    this._onEnd = null;  // set while stopAndDrain() waits for the recognition to end
     this._drainPromise = null;
   }
 
@@ -72,11 +71,19 @@ export class ChannelTranscriber {
     return Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
   }
 
-  _resolveEndWaiters() {
-    while (this._endWaiters.length > 0) {
-      const resolve = this._endWaiters.shift();
-      resolve();
-    }
+  _emitTurn(slot, isFinal) {
+    const text = slot.text.trim();
+    if (!text) return;
+    this.onTurn({
+      clientTurnId: slot.clientTurnId,
+      speaker: this.speaker,
+      locale: this.locale,
+      text,
+      startMs: slot.startMs,
+      endMs: Math.max(slot.startMs, this._nowMs()),
+      isFinal,
+      provisional: !isFinal,
+    });
   }
 
   _commitProvisional() {
@@ -84,19 +91,7 @@ export class ChannelTranscriber {
     const entries = [...this._pending.entries()].sort((a, b) => a[0] - b[0]);
     for (const [index, slot] of entries) {
       this._pending.delete(index);
-      const text = (slot.text ?? "").trim();
-      if (!text) continue;
-      const endMs = Math.max(slot.startMs, this._nowMs());
-      this.onTurn({
-        clientTurnId: slot.clientTurnId,
-        speaker: this.speaker,
-        locale: this.locale,
-        text,
-        startMs: slot.startMs,
-        endMs,
-        isFinal: false,
-        provisional: true,
-      });
+      this._emitTurn(slot, false);
     }
   }
 
@@ -126,19 +121,7 @@ export class ChannelTranscriber {
       slot.text = transcript;
       if (isFinal) {
         this._pending.delete(i);
-        const text = transcript.trim();
-        if (!text) continue;
-        const endMs = Math.max(slot.startMs, this._nowMs());
-        this.onTurn({
-          clientTurnId: slot.clientTurnId,
-          speaker: this.speaker,
-          locale: this.locale,
-          text,
-          startMs: slot.startMs,
-          endMs,
-          isFinal: true,
-          provisional: false,
-        });
+        this._emitTurn(slot, true);
       }
     }
   }
@@ -149,7 +132,6 @@ export class ChannelTranscriber {
     }
     const availability = await checkLocalAsr(this.locale, this.RecognitionCtor);
     if (availability !== "available") {
-      this.onStatus({speaker: this.speaker, status: "unavailable", locale: this.locale});
       throw new Error(`On-device speech recognition is unavailable for ${this.locale}.`);
     }
 
@@ -161,53 +143,44 @@ export class ChannelTranscriber {
 
     recognition.onstart = () => {
       if (this.ended) return;
-      this.started = true;
-      this.onStatus({speaker: this.speaker, status: "active", locale: this.locale});
+      this.onStatus({status: "active"});
     };
-    recognition.onresult = event => {
-      if (this.ended) return;
-      this._handleResult(event);
-    };
+    recognition.onresult = event => this._handleResult(event);
     recognition.onerror = event => {
       if (this.ended) return;
       const code = event?.error || "error";
-      this.onStatus({speaker: this.speaker, status: "error", error: code, locale: this.locale});
+      this.onStatus({status: "error", error: code});
     };
     recognition.onend = () => {
       if (this.ended) return;
       this.ended = true;
       // Ended by Chrome on its own (or by stop()): keep words that never got a final result.
       this._commitProvisional();
-      this._resolveEndWaiters();
-      this.onStatus({speaker: this.speaker, status: "ended", locale: this.locale});
+      this._onEnd?.();
+      this.onStatus({status: "ended"});
     };
 
     this.recognition = recognition;
-    this.started = true;
     this.ended = false;
     try {
       recognition.start(track);
     } catch (error) {
-      this.started = false;
       this.ended = true;
       this.recognition = null;
       throw error;
     }
-    return true;
   }
 
-  async stopAndDrain(timeoutMs = 1800) {
+  async stopAndDrain(timeoutMs) {
     if (this._drainPromise) return this._drainPromise;
     this._drainPromise = (async () => {
-      if (!this.started || this.ended || !this.recognition) {
+      if (this.ended || !this.recognition) {
         this.ended = true;
         this._commitProvisional();
         this.recognition = null;
         return;
       }
-      const waitForEnd = new Promise(resolve => {
-        this._endWaiters.push(resolve);
-      });
+      const waitForEnd = new Promise(resolve => { this._onEnd = resolve; });
       let timer;
       const waitTimeout = new Promise(resolve => {
         timer = setTimeout(resolve, Math.max(0, timeoutMs));
@@ -217,14 +190,12 @@ export class ChannelTranscriber {
         this.recognition.stop();
       } catch {
         this.ended = true;
-        this._resolveEndWaiters();
       }
       if (!this.ended) {
         await Promise.race([waitForEnd, waitTimeout]);
       }
       clearTimeout(timer);
       this.ended = true;
-      this._resolveEndWaiters();
       this._commitProvisional();
       this.recognition = null;
     })();

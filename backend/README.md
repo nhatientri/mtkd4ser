@@ -11,7 +11,7 @@ Clients:
 - **CLI** (`python predict_video.py <file> --sync-url http://localhost:8000 --email <agent>`, code in `mtkd4ser/cli_sync.py`): uploads a finished file's timeline. The password comes from `$MTKD_API_PASSWORD` or a terminal prompt (never a flag, which `ps` and the shell history would show); `$MTKD_API_URL` and `$MTKD_API_EMAIL` can replace the flags. It signs in before the analysis, and signs in again once if that token has died by the time it uploads (the server restarted, or the analysis outlived `JWT_EXPIRE_MINUTES`). Each session request (create, upload, complete) is tried up to 3 times on a network error or 5xx; files longer than 24 h are not synced. Once it receives a session ID, it tries to complete the session even after a failed upload or a Ctrl-C (one quick attempt). Completion is best effort.
 - **QA dashboard** (`dashboard/`, React): sessions, timelines, QA reviews, live alerts, user and rule administration. `cd dashboard && npm install && npm run dev`, then open `http://localhost:5173`.
 
-Both recording clients refuse plain `http://` to anything but this machine, so passwords and tokens never cross a network unencrypted: put a remote server behind `https://`.
+Both recording clients refuse plain `http://` to anything but this machine, so passwords and tokens never cross a network unencrypted: put a remote server behind `https://`. The CLI also ignores `$http_proxy` for that local traffic.
 
 ## Quick start
 
@@ -26,7 +26,7 @@ cd backend
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 cp .env.example .env          # then set JWT_SECRET, and ADMIN_EMAIL/ADMIN_PASSWORD or SEED_DEMO_DATA=true
-uvicorn app.main:app --reload --port 8000 --ws-max-size 65536 --no-proxy-headers
+uvicorn app.main:app --reload --port 8000 --ws-max-size 65536 --no-proxy-headers --no-access-log
 ```
 
 Interactive OpenAPI docs: set `API_DOCS=true` in `.env`, then open `http://localhost:8000/docs`.
@@ -73,7 +73,7 @@ The passwords are public, so never enable seeding on a server other people can r
 | Field | Timeline entry | Notes |
 |---|---|---|
 | `start_s`, `end_s` | `start`, `end` | Seconds since the session started, `end_s > start_s`. |
-| `state` | `state` | `emotion`, `uncertain`, `no-speech` or `skipped` (model busy). |
+| `state` | `state` | `emotion`, `uncertain`, `no-speech` or `skipped` (model busy or failed). |
 | `emotion` | `label` | Required for `emotion`; must be absent otherwise. |
 | `probs` | `raw`, as `{"anger": raw[0], "happiness": raw[1], "neutral": raw[2], "sadness": raw[3]}` | All four labels, each in [0, 1]. Required for `emotion` and `uncertain`; absent for `no-speech` and `skipped`. |
 | `confidence` | — | Optional, `emotion` windows only: the probability of `emotion` in this window. Defaults to `probs[emotion]`. |
@@ -87,19 +87,19 @@ Behaviour:
 - Windows posted in time order give the same alerts however they are batched. A late or retried window never alerts a run a second time. A late window that falls inside an alerted run and breaks it (say a `neutral` one) creates no alert by itself; the part after it alerts once it gains new windows, as it would have in order.
 - Rule changes (including re-activating a rule) are evaluated when new windows arrive: a run that gains a new window is judged whole by the current rule, and its alert points at its first `consecutive_windows` windows. Runs that gain no new window are never re-evaluated.
 - Client rules (the alert guarantees above rely on them): post a session's batches in time order with at most one request in flight; retry network errors and 5xx responses before later batches. The extension also retries 429. For 401, sign in again. Fix or drop other refused batches. Call `/complete` after the last batch succeeds or when giving up. If completion fails, the recording agent or an admin can end the session from the dashboard (session page, "Mark Call as Ended"); QA reviews need a completed session. A missing window cannot break a run, so a later batch that overtakes an earlier one can raise an alert that in-order delivery would not.
-- Errors: every 422 returns `detail` as a list of `{loc, msg, type}`; every other error returns `detail` as a string (an unexpected 5xx may not be JSON). Request bodies over 2 MB get 413.
+- Errors: every 422 returns `detail` as a list of `{loc, msg, type}`; every other error returns `detail` as a string (an unexpected 5xx may not be JSON). Request bodies over 2 MB (64 KB under `/api/auth/`) get 413.
 
 ## Transcript contract (opt-in)
 
 `POST /api/sessions/{id}/transcripts` takes `{"turns": [...]}` (1–500 turns per batch, max 5,000 turns per active session, agent owner only). Each turn carries `client_turn_id`, `speaker` (`"customer"` | `"agent"`), BCP-47 `locale`, non-blank `text`, integer `start_ms` / `end_ms` (`0 <= start_ms <= end_ms <= 86_400_000`), and `is_final`. Retries with the same `client_turn_id` are deduplicated (`duplicates_skipped`), and transcripts never mutate `EmotionEvent`, session metrics, or alerts.
 
-`GET /api/sessions/{id}/transcripts` (accessible to the recording agent, QA, and admins; supports `speaker`, `q`, `limit`, `offset`) performs read-time `O(N + M)` overlap-weighted alignment against `emotion` / `uncertain` windows for EN/FR `customer` turns, keeps `agent` turns (`emotion_note="agent_channel"`) and non-EN/FR customer locales (`emotion_note="non_ser_locale"`) unattributed, and returns `transcript_count` on session summaries via `COUNT(*)`.
+`GET /api/sessions/{id}/transcripts` (accessible to the recording agent, QA, and admins; supports `speaker`, `q`, `limit`, `offset`) performs read-time overlap-weighted alignment of the requested page against `emotion` / `uncertain` windows for EN/FR `customer` turns, keeps `agent` turns (`emotion_note="agent_channel"`) and non-EN/FR customer locales (`emotion_note="non_ser_locale"`) unattributed, and stops looking at windows after `MAX_ALIGN_CHECKS` comparisons (only reached when thousands of windows overlap; later turns get `no_speech_window`), and returns `transcript_count` on session summaries via `COUNT(*)`. The search text `q` is a query parameter, so uvicorn's access log would record searched names and numbers: `--no-access-log` in the start command turns that log off. A reverse proxy in front of the server has its own access log: leave the query string out of it too.
 
-The CSV export (`GET /api/analytics/export.csv`, QA and admin) is UTF-8 with a BOM and quotes every field; times are UTC (`started_at_utc`), while the dashboard's daily trend counts days in `REPORT_TIMEZONE`. Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'` so spreadsheets don't run it as a formula.
+The CSV export (`GET /api/analytics/export.csv`, QA and admin) is UTF-8 with a BOM and quotes every field; times are UTC (`started_at_utc`: when the server created the session, so the upload time for a command-line file or a call synced after an outage), while the dashboard's daily trend counts days in `REPORT_TIMEZONE`. Text that starts (after any spaces) with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, and so does a `=`, `+`, `-` or `@` right after a `;`, tab or line break (where spreadsheets in fr/vi locales start a new cell), so spreadsheets don't run it as a formula.
 
 ## Live alerts
 
-Connect to `ws://localhost:8000/ws/alerts`, then send `{"type": "auth", "token": "<access token>"}` within 5 s. QA and admin accounts get `{"type": "ready"}`, then `{"type": "alert", "data": {...}}` for every new alert and `{"type": "ack", "data": {"id": ...}}` when one is acknowledged. Other users are disconnected with code 1008. The token goes in a message, not the URL, so it never appears in access logs. The token is checked again before every alert, so a socket whose token expired or was revoked, or whose user was demoted or disabled, is closed with 1008 instead of receiving it. Sockets that have not authenticated yet are capped at 5 per client address and 100 in total; past that, new ones are closed with 1013 (try again later), so one machine cannot take every slot and lock supervisors out. The cap is per exact address: an attacker with many addresses (e.g. an IPv6 /64) can still fill the 100, like the login throttle above.
+Connect to `ws://localhost:8000/ws/alerts`, from an origin in `CORS_ORIGINS` (or from a client that sends no `Origin`), then send `{"type": "auth", "token": "<access token>"}` within 5 s. QA and admin accounts get `{"type": "ready"}`, then `{"type": "alert", "data": {...}}` for every new alert and `{"type": "ack", "data": {"id": ...}}` when one is acknowledged. Other users are disconnected with code 1008. The token goes in a message, not the URL, so it never appears in access logs. The token is checked again before every alert, so a socket whose token expired or was revoked, or whose user was demoted or disabled, is closed with 1008 instead of receiving it. Sockets that have not authenticated yet are capped at 5 per client address and 100 in total; past that, new ones are closed with 1013 (try again later), so one machine cannot take every slot and lock supervisors out. The cap is per exact address: an attacker with many addresses (e.g. an IPv6 /64) can still fill the 100, like the login throttle above.
 
 ## Security notes
 
@@ -114,11 +114,12 @@ Fine for a team-sized deployment; to fix before a large one.
 
 - One worker process (see above).
 - The session and alert lists come in pages (`limit`, default 100 and at most 500, and `offset`; the dashboard has "Load more"), but the analytics overview and the CSV export still read every matching session, so they slow down with many thousands of sessions.
-- The dashboard loads at most 500 open alerts; its badge shows "500+" while that list is full, and after acknowledgements it counts down from 500 until the page is reloaded.
+- The dashboard loads at most 500 open alerts; its badge shows "500+" while that list is full, and after acknowledgements it counts down from 500 until the list is next refreshed (every 60 s).
 - Pages are by position (`offset`), so with the dominant-emotion filter a live session whose emotion changes between two "Load more" clicks can shift a row out of view until the list is reloaded.
+- Synced sessions and transcripts are kept until someone deletes them, and there is no API or dashboard control for that. For an erasure request, delete the row in `sessions` with SQL: its windows, transcript, alerts and reviews go with it.
 - There is no per-account quota or rate limit on sessions, beyond the 43,200-window cap per session. An agent token, or a stolen one, can therefore open session after session and raise up to 20 alerts per rule in each, all pushed live to supervisors; deactivating the account stops it at once.
 - If the CLI loses all creation responses or is interrupted during creation, the session may already exist. Check Call Sessions before retrying. The recording agent or an admin can end a stranded call.
-- The extension keeps one pending call. It retries that call first, then syncs the current live call. Calls that start and finish while an earlier call is still pending may be missed.
+- The extension keeps one pending call. It retries that call first, then syncs the current live call. Calls that start and finish while an earlier call is still pending are missed: the panel says so during the call and after it, so the agent can export the timeline.
 - A session's `started_at` is when the server received it, so a call synced after an outage is dated by its sync time (e.g. the next morning) in the trend chart, the session order and the CSV.
 - A pending call must be synced by its original agent on the original server. If that account or server becomes unavailable, sign out and choose **Discard pending sync** twice. This permanently drops unsent windows. End any stranded session on the dashboard.
 - While the server is unreachable, the extension keeps the call's unsent windows and the keys of every window already sent in `chrome.storage.local` (10 MB). Only a very long call offline could fill it; a failed save is not reported, so closing the panel then loses the unsent windows.

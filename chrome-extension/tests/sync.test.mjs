@@ -392,12 +392,12 @@ test("EnterpriseSyncClient handles sendTranscripts, 422 turns[i] indexes, and co
 
   await client.completeSession("sess-9");
   await client.completeSession("sess-9", {durationS: 3.45});
-  await client.completeSession("sess-9", {durationS: 4.2, speechS: 1.5});
-  await client.completeSession("sess-9", {durationS: Number.NaN, speechS: undefined});
+  await client.completeSession("sess-9", {durationS: 4.2});
+  await client.completeSession("sess-9", {durationS: Number.NaN});
 
   assert.deepEqual(
     calls.slice(1).map(c => c.body),
-    [{}, {duration_s: 3.45}, {duration_s: 4.2, speech_s: 1.5}, {}],
+    [{}, {duration_s: 3.45}, {duration_s: 4.2}, {}],
   );
 });
 
@@ -414,4 +414,9 @@ test("turnToPayload trims text and cuts it to the server's 4000 code points with
   assert.equal(Array.from(long.text).length, 4000);
   assert.equal(long.text, "😀".repeat(4000));
   assert.equal(turnToPayload({clientTurnId: "c2", text: "  hi  ", startMs: 0, endMs: 1}).text, "hi");
+});
+
+test("a 200 answer that is not JSON acknowledges nothing and is retried", async () => {
+  const client = new EnterpriseSyncClient({token: "t", fetchImpl: async () => new Response("<html>Maintenance</html>")});
+  await assert.rejects(client.sendEvents("s", []), error => error.retryable);
 });

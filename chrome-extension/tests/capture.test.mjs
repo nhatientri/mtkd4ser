@@ -335,7 +335,7 @@ test("two-way ASR orders tab playback before mic/ASR, refines clock, drains with
   });
 
   // Refine capture clock via pcm.js message
-  ctx.getWorklet().port.onmessage({data: {type: "clock", total: 4800, rate: 48000}});
+  ctx.getWorklet().port.onmessage({data: {type: "clock"}});
 
   assert.equal(ctx.recognitions.length, 2);
   const [customerRec, agentRec] = ctx.recognitions;
@@ -510,4 +510,50 @@ test("a capture that ends during startup does not inherit the previous call's st
   assert.notEqual(second.status, "active");
   assert.equal(second.startedAt, undefined);
   assert.equal((await send("state")).startedAt, undefined);
+});
+
+test("a start that fails keeps the previous call's history; a failed window is recorded as skipped", async t => {
+  const {getWorklet, send} = setupOffscreenMocks(t);
+  t.mock.method(OnnxPredictor.prototype, "load", async () => ({temperature: 1, threshold: 0}));
+  t.mock.method(OnnxPredictor.prototype, "predict", async () => { throw new Error("The model took too long."); });
+  t.mock.method(SileroVadGate.prototype, "speechGate", async () => ({
+    speech: true, speechS: 2, start: 0, end: 32_000, reason: "speech", mode: "silero",
+  }));
+  await import("../offscreen.js?failedstart=1");
+  const first = await send("start", {streamId: "capture-id", tabId: 1});
+  assert.equal(first.status, "active", first.error);
+  await getWorklet().port.onmessage({data: {samples: new Float32Array(16_000 * 6), endFrame: 16_000 * 6, rate: 16_000}});
+  const running = await send("state");
+  assert.equal(running.error, "The model took too long.");
+  assert.deepEqual(running.entries.map(e => [e.start, e.state]), [[0, "skipped"]]);
+  const stopped = await send("stop");
+
+  navigator.mediaDevices.getUserMedia = async () => { throw new Error("Stream expired."); };
+  const failed = await send("start", {streamId: "capture-id", tabId: 2});
+  assert.equal(failed.status, "idle");
+  assert.equal(failed.error, "Stream expired.");
+  assert.equal(failed.startedAt, stopped.startedAt);
+  assert.equal(failed.durationS, stopped.durationS);
+  assert.deepEqual(failed.entries, stopped.entries);
+});
+
+test("the microphone is released when agent transcription ends by itself; the call goes on", async t => {
+  const ctx = setupTwoWayMocks(t);
+  t.mock.method(OnnxPredictor.prototype, "load", async () => ({
+    labels: ["anger", "happiness", "neutral", "sadness"], temperature: 1, threshold: 0,
+  }));
+  await import("../offscreen.js?micrelease=1");
+  await ctx.send("start", {
+    streamId: "capture-id",
+    tabId: 15,
+    transcription: {transcriptionEnabled: true, micEnabled: true, customerLocale: "en-US", agentLocale: "en-US"},
+  });
+  const [, agentRec] = ctx.recognitions;
+  assert.ok(!ctx.micTrack.stopped);
+  agentRec.onend();
+  assert.equal(ctx.micTrack.stopped, true);
+  const mid = await ctx.send("state");
+  assert.equal(mid.status, "active");
+  assert.equal(mid.transcription.mode, "customer-only");
+  await ctx.send("stop");
 });

@@ -1,4 +1,6 @@
-"""Tests for TranscriptTurn model, transcript ingestion/query APIs, RBAC, and O(N+M) alignment."""
+"""Tests for TranscriptTurn model, transcript ingestion/query APIs, RBAC, and alignment."""
+
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 import pytest
@@ -490,3 +492,20 @@ def test_align_transcript_turns_5000_by_1000_differential_oracle():
             assert got[i]["emotion_state"] == ("emotion" if has_em else "uncertain")
             assert got[i]["emotion"] == (best if has_em else None)
             assert got[i]["emotion_confidence"] == pytest.approx(wp[best], abs=1e-12)
+
+
+def test_align_transcript_turns_bounds_the_work_of_heavily_overlapping_windows():
+    """Thousands of windows over the same moment must not turn one read into minutes of CPU."""
+    events = [
+        SimpleNamespace(start_s=i * 0.0005, end_s=60 + i * 0.0005, state="emotion",
+                        prob_anger=0.7, prob_happiness=0.1, prob_neutral=0.1, prob_sadness=0.1)
+        for i in range(20_000)
+    ]
+    turns = [
+        TranscriptTurn(id=i + 1, session_id="s", client_turn_id=f"t{i}", speaker="customer", locale="en-US",
+                       text="x", start_ms=30_000 + i, end_ms=31_000 + i, is_final=True)
+        for i in range(500)
+    ]
+    res = align_transcript_turns(turns, events)
+    assert res[0]["emotion"] == "anger"  # turns within the limit are aligned as usual
+    assert res[-1]["emotion_note"] == "no_speech_window"  # past it, the windows are no longer read

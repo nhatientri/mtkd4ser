@@ -3,6 +3,7 @@ import { useLocation, useNavigate, type Location } from "react-router-dom";
 import { Activity, ShieldCheck } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { errorMessage } from "../lib/format";
+import { usePageTitle } from "../lib/usePageTitle";
 
 // Accounts created by the backend's SEED_DEMO_DATA=true. Shown only in `npm run dev` builds, so a
 // production build never advertises well-known passwords.
@@ -14,6 +15,7 @@ const DEMO_ACCOUNTS = !import.meta.env.DEV ? [] : [
 ];
 
 export function LoginPage() {
+  usePageTitle("Sign in");
   const { login, signOutReason } = useAuth();
   const navigate = useNavigate();
   // The page that sent us here (ProtectedRoute), to return to after signing in.

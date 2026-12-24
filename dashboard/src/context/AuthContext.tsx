@@ -8,7 +8,8 @@ interface AuthContextValue {
   loading: boolean;
   /** QA or admin: may review sessions, acknowledge alerts, and see every agent's data. */
   isSupervisor: boolean;
-  /** Why the user was signed out without asking (shown on the login page), or null. */
+  /** Shown on the login page: why the user was signed out without asking, or that a sign-out could not
+   * reach the server. Otherwise null. */
   signOutReason: string | null;
   /** True when a stored sign-in could not be checked because the server is unreachable. */
   serverUnreachable: boolean;
@@ -32,16 +33,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback((reason?: string) => {
     // Signing out on purpose also revokes the token server-side, so a copy of it stops working.
     // Best effort: the local sign-out happens even if the server cannot be reached.
-    if (!reason && api.getStoredToken()) void api.logout().catch(() => {});
+    if (!reason && api.getStoredToken()) {
+      void api.logout().catch((err) => {
+        const revoked = err instanceof api.ApiError && err.status === 401; // the token was already dead
+        if (!revoked && !api.getStoredToken()) {
+          setSignOutReason("Signed out here. The server could not be reached, so other devices and the Chrome extension may still be signed in.");
+        }
+      });
+    }
     api.clearStoredToken();
     setToken(null);
     setUser(null);
+    setServerUnreachable(false);
     setSignOutReason(reason ?? null);
   }, []);
 
   // Any API call answered 401 means the token expired or was revoked (role change, deactivation).
   useEffect(() => {
-    const onExpired = () => logout("You were signed out (your sign-in expired, or you signed out in another app such as the Chrome extension). Please sign in again.");
+    const onExpired = () => logout("You were signed out (your sign-in expired, you signed out in another app such as the Chrome extension, or an administrator changed your account). Please sign in again.");
     window.addEventListener(api.SESSION_EXPIRED_EVENT, onExpired);
     // Signing in or out in another tab changes the stored token ("storage" fires only in other tabs):
     // reload so this tab shows the account the token now belongs to, never the previous one.

@@ -15,7 +15,8 @@ class Settings(BaseSettings):
     # MTKD4SER_ENV_FILE="" disables the .env file (the tests do this, so a developer's .env never
     # changes test results).
     model_config = SettingsConfigDict(
-        env_file=os.environ.get("MTKD4SER_ENV_FILE", ".env") or None, env_file_encoding="utf-8", extra="ignore"
+        env_file=os.environ.get("MTKD4SER_ENV_FILE", ".env") or None, env_file_encoding="utf-8", extra="ignore",
+        hide_input_in_errors=True,  # a rejected setting must not print secrets into the startup log
     )
 
     # Port 5433 on the host, so it never collides with a native PostgreSQL on 5432 (see docker-compose.yml).
@@ -67,8 +68,8 @@ class Settings(BaseSettings):
     @field_validator("admin_password")
     @classmethod
     def _admin_password_length(cls, value: str) -> str:
-        if value and len(value) < 8:
-            raise ValueError("ADMIN_PASSWORD must be at least 8 characters")
+        if value and not 8 <= len(value) <= 256:  # the login form takes at most 256
+            raise ValueError("ADMIN_PASSWORD must be 8 to 256 characters")
         return value
 
     @field_validator("jwt_secret")

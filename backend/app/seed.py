@@ -11,7 +11,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.analysis import evaluate_alert_rules, recompute_session_metrics
+from app.analysis import LABELS, evaluate_alert_rules, recompute_session_metrics
 from app.auth import hash_password, verify_password
 from app.models import AlertRule, CallSession, EmotionEvent, QAReview, User
 
@@ -28,16 +28,22 @@ DEMO_USERS = [
 ]
 
 
+def has_public_password(user: User) -> bool:
+    """Whether this is a demo account that still has the password printed in the README."""
+    return any(user.email == email and verify_password(password, user.password_hash)
+               for email, _, password, _ in DEMO_USERS)
+
+
 def disable_demo_accounts(db: Session) -> None:
     """Run at startup when SEED_DEMO_DATA is off: disable demo accounts that still have their public
     password, so a database seeded for a demo never stays open to `admin123`. An admin can re-enable
-    one after changing its password."""
-    for email, _, password, _ in DEMO_USERS:
-        user = db.scalar(select(User).where(User.email == email, User.is_active.is_(True)))
-        if user and verify_password(password, user.password_hash):
+    one after changing its password (PATCH /api/auth/users/{id} checks that)."""
+    emails = [email for email, *_ in DEMO_USERS]
+    for user in db.scalars(select(User).where(User.email.in_(emails), User.is_active.is_(True))).all():
+        if has_public_password(user):
             user.is_active = False
             user.token_version += 1
-            logger.warning("Disabled demo account %s: it still has its public password", email)
+            logger.warning("Disabled demo account %s: it still has its public password", user.email)
     db.flush()
 
 
@@ -51,6 +57,9 @@ def ensure_defaults(db: Session, admin_email: str, admin_password: str) -> None:
             db.add(User(email=admin_email, full_name="Administrator",
                         password_hash=hash_password(admin_password), role="admin"))
             db.flush()
+        elif not has_admin:
+            logger.warning("ADMIN_EMAIL %s ignored: that account exists but is disabled or not an admin, and there "
+                           "is no active admin. Set ADMIN_EMAIL to an address no account uses.", admin_email)
         elif not exists:
             logger.warning("ADMIN_EMAIL %s ignored: the database already has an active admin", admin_email)
     if not db.scalar(select(AlertRule).limit(1)):
@@ -84,11 +93,11 @@ def seed_demo_data(db: Session) -> None:
             "language": "en",
             "offset_hours": 3,
             "windows": [
-                (0.0, 6.0, "neutral", 0.78, (0.08, 0.06, 0.78, 0.08)),
-                (2.0, 8.0, "anger", 0.71, (0.71, 0.04, 0.17, 0.08)),
-                (4.0, 10.0, "anger", 0.84, (0.84, 0.02, 0.09, 0.05)),
-                (6.0, 12.0, "neutral", 0.69, (0.18, 0.05, 0.69, 0.08)),
-                (8.0, 14.0, "happiness", 0.74, (0.04, 0.74, 0.18, 0.04)),
+                (0.0, 6.0, "neutral", (0.08, 0.06, 0.78, 0.08)),
+                (2.0, 8.0, "anger", (0.71, 0.04, 0.17, 0.08)),
+                (4.0, 10.0, "anger", (0.84, 0.02, 0.09, 0.05)),
+                (6.0, 12.0, "neutral", (0.18, 0.05, 0.69, 0.08)),
+                (8.0, 14.0, "happiness", (0.04, 0.74, 0.18, 0.04)),
             ],
             "review": (4, "reviewed", "Agent de-escalated anger smoothly after window 3."),
         },
@@ -99,10 +108,10 @@ def seed_demo_data(db: Session) -> None:
             "language": "fr",
             "offset_hours": 18,
             "windows": [
-                (0.0, 6.0, "neutral", 0.81, (0.05, 0.08, 0.81, 0.06)),
-                (2.0, 8.0, "sadness", 0.67, (0.09, 0.05, 0.19, 0.67)),
-                (4.0, 10.0, "neutral", 0.76, (0.06, 0.09, 0.76, 0.09)),
-                (6.0, 12.0, "happiness", 0.82, (0.03, 0.82, 0.12, 0.03)),
+                (0.0, 6.0, "neutral", (0.05, 0.08, 0.81, 0.06)),
+                (2.0, 8.0, "sadness", (0.09, 0.05, 0.19, 0.67)),
+                (4.0, 10.0, "neutral", (0.06, 0.09, 0.76, 0.09)),
+                (6.0, 12.0, "happiness", (0.03, 0.82, 0.12, 0.03)),
             ],
             "review": (5, "reviewed", "Warm resolution in French call."),
         },
@@ -113,9 +122,9 @@ def seed_demo_data(db: Session) -> None:
             "language": "en",
             "offset_hours": 36,
             "windows": [
-                (0.0, 4.0, "anger", 0.79, (0.79, 0.03, 0.12, 0.06)),
-                (4.0, 8.0, "anger", 0.88, (0.88, 0.02, 0.06, 0.04)),
-                (8.0, 12.0, "sadness", 0.62, (0.18, 0.05, 0.15, 0.62)),
+                (0.0, 4.0, "anger", (0.79, 0.03, 0.12, 0.06)),
+                (4.0, 8.0, "anger", (0.88, 0.02, 0.06, 0.04)),
+                (8.0, 12.0, "sadness", (0.18, 0.05, 0.15, 0.62)),
             ],
             "review": (2, "escalated", "Customer remained frustrated; follow-up required."),
         },
@@ -143,14 +152,14 @@ def seed_demo_data(db: Session) -> None:
                 end_s=end_s,
                 state="emotion",
                 emotion=emo,
-                confidence=conf,
+                confidence=probs[LABELS.index(emo)],
                 prob_anger=probs[0],
                 prob_happiness=probs[1],
                 prob_neutral=probs[2],
                 prob_sadness=probs[3],
                 created_at=started + timedelta(seconds=end_s),
             )
-            for start_s, end_s, emo, conf, probs in item["windows"]
+            for start_s, end_s, emo, probs in item["windows"]
         ]
         db.add_all(events)
         db.flush()

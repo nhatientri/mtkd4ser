@@ -5,6 +5,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Legend,
   Line,
   LineChart,
@@ -22,6 +23,8 @@ import { EMOTIONS, type AnalyticsOverviewOut } from "../types/api";
 import { useLatestRequest } from "../lib/useLatestRequest";
 import { errorMessage, formatPercent, toPercentNumber } from "../lib/format";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { legendText } from "../components/legendText";
+import { usePageTitle } from "../lib/usePageTitle";
 
 const LANG_COLORS: Record<string, string> = {
   en: "#4f46e5",
@@ -30,8 +33,10 @@ const LANG_COLORS: Record<string, string> = {
 };
 
 export function OverviewPage() {
+  usePageTitle("Overview");
   const { isSupervisor } = useAuth();
   const [data, setData] = useState<AnalyticsOverviewOut | null>(null);
+  const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -49,7 +54,10 @@ export function OverviewPage() {
     setError(null);
     try {
       const res = await getAnalyticsOverview();
-      if (isLatest()) setData(res);
+      if (isLatest()) {
+        setData(res);
+        setLoadedAt(new Date());
+      }
     } catch (err) {
       if (isLatest()) setError(errorMessage(err, "Failed to load analytics"));
     } finally {
@@ -81,11 +89,8 @@ export function OverviewPage() {
   }
   if (!data) {
     return (
-      <ErrorBanner>
+      <ErrorBanner onRetry={() => void load()}>
         {error || "Failed to load analytics"}
-        <button onClick={() => void load()} className="ml-3 font-semibold underline">
-          Retry
-        </button>
       </ErrorBanner>
     );
   }
@@ -97,7 +102,7 @@ export function OverviewPage() {
   }));
 
   const languageData = Object.entries(data.by_language).map(([lang, count]) => ({
-    name: lang.toUpperCase(),
+    name: `${lang.toUpperCase()} (${count})`, // the count is readable without hovering
     key: lang,
     value: count,
   }));
@@ -106,7 +111,6 @@ export function OverviewPage() {
     date: pt.date,
     angerPct: pt.avg_anger_share !== null ? toPercentNumber(pt.avg_anger_share, 1) : null,
     happinessPct: pt.avg_happiness_share !== null ? toPercentNumber(pt.avg_happiness_share, 1) : null,
-    sessions: pt.sessions,
   }));
 
   const kpis = [
@@ -144,6 +148,8 @@ export function OverviewPage() {
             >
               {refreshing ? "Refreshing..." : "Refresh"}
             </button>
+            {/* The figures are not live, unlike the alert badge in the sidebar. */}
+            {loadedAt && <span className="text-xs text-slate-500">Updated {loadedAt.toLocaleTimeString()}</span>}
           </div>
           <p className="text-sm text-slate-500">
             {isSupervisor
@@ -193,16 +199,16 @@ export function OverviewPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5">
           <h2 className="text-sm font-semibold text-slate-900 mb-4">
-            Overall 4-Emotion Distribution (%)
+            Average Emotion Share per Call (%)
           </h2>
           <div className="h-64">
-            {data.total_sessions === 0 ? (
+            {emotionData.every((e) => e.share === 0) ? (
               <div className="h-full flex items-center justify-center text-sm text-slate-500">
-                No sessions yet
+                {data.total_sessions === 0 ? "No sessions yet" : "No analysed speech yet"}
               </div>
             ) : (
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={emotionData}>
+              <BarChart data={emotionData} accessibilityLayer>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                 <XAxis dataKey="emotion" tick={{ fontSize: 12 }} />
                 <YAxis unit="%" tick={{ fontSize: 12 }} />
@@ -211,6 +217,7 @@ export function OverviewPage() {
                   {emotionData.map((entry) => (
                     <Cell key={entry.emotion} fill={entry.color} />
                   ))}
+                  <LabelList dataKey="share" position="top" formatter={(val: number) => `${val}%`} fontSize={12} fill="#334155" />
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
@@ -246,7 +253,7 @@ export function OverviewPage() {
                     ))}
                   </Pie>
                   <Tooltip />
-                  <Legend />
+                  <Legend formatter={legendText} />
                 </PieChart>
               </ResponsiveContainer>
             )}
@@ -266,12 +273,12 @@ export function OverviewPage() {
             </div>
           ) : (
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={trendData}>
+              <LineChart data={trendData} accessibilityLayer>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                 <XAxis dataKey="date" tick={{ fontSize: 12 }} />
                 <YAxis unit="%" tick={{ fontSize: 12 }} />
                 <Tooltip />
-                <Legend />
+                <Legend formatter={legendText} />
                 <Line
                   type="monotone"
                   dataKey="angerPct"

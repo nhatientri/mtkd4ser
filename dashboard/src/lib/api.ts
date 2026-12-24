@@ -43,11 +43,17 @@ export function clearStoredToken(): void {
   localStorage.removeItem(TOKEN_STORAGE_KEY);
 }
 
+// A half-open connection (laptop sleep, VPN drop) must fail, or a live page would look current for minutes.
+const REQUEST_TIMEOUT_MS = 30_000;
+const EXPORT_TIMEOUT_MS = 180_000; // the server builds the whole CSV first
+const UNREACHABLE =
+  "The server could not be reached or failed to answer. Try again; if it keeps happening, check that the backend runs without errors and that this address is in CORS_ORIGINS.";
+
 /** fetch() with the stored token; a 401 for a sent token signs the user out (SESSION_EXPIRED_EVENT). */
-async function authedFetch(path: string, init: RequestInit = {}): Promise<Response> {
+async function authedFetch(path: string, init: RequestInit = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
   const token = getStoredToken();
-  const headers = new Headers(init.headers);
-  if (init.body && !headers.has("Content-Type")) {
+  const headers = new Headers();
+  if (init.body) {
     headers.set("Content-Type", "application/json");
   }
   if (token) {
@@ -55,10 +61,11 @@ async function authedFetch(path: string, init: RequestInit = {}): Promise<Respon
   }
   let res: Response;
   try {
-    res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+    // no-store: transcripts and call data must not stay in the browser's disk cache after sign-out.
+    res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
   } catch {
     // fetch only throws when no answer arrived; its message ("Failed to fetch") means nothing to users.
-    throw new ApiError(0, "Cannot reach the server. Check that the backend is running and that this address is in CORS_ORIGINS.");
+    throw new ApiError(0, UNREACHABLE);
   }
   // Only if the token we sent is still the current one: a late 401 for an old token must not sign out
   // a user who has already signed in again.
@@ -92,7 +99,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(res.status, detail);
   }
   if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new ApiError(0, UNREACHABLE); // the connection was lost halfway through the answer
+  }
 }
 
 export async function login(email: string, password: string): Promise<TokenResponse> {
@@ -143,7 +154,7 @@ export const MAX_PAGE_SIZE = 500;
 
 /** Rows already shown plus the next page. A row added since the last page shifts the pages by one,
  * so the next page can repeat a shown row: those are skipped. */
-export function appendNew<T extends { id: string }>(shown: T[], page: T[]): T[] {
+export function appendNew<T extends { id: string | number }>(shown: T[], page: T[]): T[] {
   const ids = new Set(shown.map((row) => row.id));
   return [...shown, ...page.filter((row) => !ids.has(row.id))];
 }
@@ -194,21 +205,28 @@ export async function getAnalyticsOverview(): Promise<AnalyticsOverviewOut> {
   return request<AnalyticsOverviewOut>("/api/analytics/overview");
 }
 
-export async function downloadCsvReport(): Promise<void> {
-  const res = await authedFetch("/api/analytics/export.csv");
-  if (!res.ok) {
-    throw new ApiError(res.status, `Failed to export CSV (${res.status})`);
-  }
-  const blob = await res.blob();
+/** Save a blob to the user's downloads under `filename`. */
+export function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "mtkd4ser_qa_report.csv";
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   a.remove();
   // Revoke later: some browsers (Firefox, Safari) cancel the download if the URL dies right away.
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadCsvReport(): Promise<void> {
+  const res = await authedFetch("/api/analytics/export.csv", {}, EXPORT_TIMEOUT_MS);
+  if (!res.ok) {
+    throw new ApiError(res.status, `Failed to export CSV (${res.status})`);
+  }
+  const csv = await res.blob().catch(() => {
+    throw new ApiError(0, UNREACHABLE); // the connection was lost halfway through the file
+  });
+  saveBlob(csv, "mtkd4ser_qa_report.csv");
 }
 
 export async function listAlerts(query: AlertQuery = {}): Promise<AlertOut[]> {

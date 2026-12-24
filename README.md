@@ -229,7 +229,7 @@ The model was trained on acted English and French speech. On held-out tests it g
 
 An optional FastAPI + PostgreSQL backend and React QA dashboard for aggregating emotion metadata, opt-in transcripts, QA reviews, and real-time WebSocket escalation alerts across calls:
 
-- **Backend:** [backend/README.md](backend/README.md) — start PostgreSQL via `docker compose up -d --wait postgres`, then run `uvicorn app.main:app --reload --port 8000` inside `backend/`. Tests: `cd backend && .venv/bin/pytest -q`.
+- **Backend:** [backend/README.md](backend/README.md) — start PostgreSQL via `docker compose up -d --wait postgres`, then run `uvicorn app.main:app --reload --port 8000 --ws-max-size 65536 --no-proxy-headers --no-access-log` inside `backend/`. Tests: `cd backend && .venv/bin/pytest -q`.
 - **Dashboard:** [dashboard/README.md](dashboard/README.md) — `cd dashboard && npm install && npm run dev` (default `http://localhost:5173`).
 - **Clients:** Chrome extension ("Enterprise Sync" panel) or `predict_video.py --sync-url http://localhost:8000 --email <agent>` (`mtkd4ser/cli_sync.py`).
 

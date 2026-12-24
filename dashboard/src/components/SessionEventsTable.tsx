@@ -10,6 +10,10 @@ export function SessionEventsTable({ events }: { events: EmotionEventOut[] }) {
         <h2 className="text-sm font-semibold text-slate-900">
           Per-Window Metadata Events ({events.length})
         </h2>
+        <p className="mt-1 text-xs text-slate-500">
+          In extension calls, Emotion is smoothed over recent windows, while Confidence and the percentages are for
+          that window alone, so they can disagree.
+        </p>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm">

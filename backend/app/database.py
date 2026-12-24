@@ -40,7 +40,10 @@ class UTCDateTime(TypeDecorator):
 
 # SQLite connections are used from FastAPI's worker threads, which its default check forbids.
 _connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
-engine = create_engine(settings.database_url, pool_pre_ping=True, connect_args=_connect_args)
+# hide_parameters: a logged database error must not carry transcript text or password hashes.
+engine = create_engine(
+    settings.database_url, pool_pre_ping=True, connect_args=_connect_args, hide_parameters=True,
+)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 

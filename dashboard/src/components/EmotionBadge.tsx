@@ -10,7 +10,7 @@ export const EMOTION_STYLE: Record<EmotionLabel, { hex: string; badge: string; t
 
 /** A coloured pill for an emotion; a plain dash when there is none (no speech, skipped, uncertain). */
 export function EmotionBadge({ emotion }: { emotion: EmotionLabel | null }) {
-  if (!emotion) return <span className="text-slate-400">—</span>;
+  if (!emotion) return <span className="text-slate-500">—</span>;
   const badge = EMOTION_STYLE[emotion].badge;
   return (
     <span

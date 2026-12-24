@@ -42,6 +42,7 @@ def client():
 @pytest.fixture(scope="session")
 def tokens(client: TestClient) -> dict[str, str]:
     """Access token per demo account, logged in once (PBKDF2 makes each login deliberately slow)."""
+    login_throttle.reset()  # this fixture is set up before the per-test reset above
     out = {}
     for email, password in PASSWORDS.items():
         resp = client.post("/api/auth/login", json={"email": email, "password": password})

@@ -3,6 +3,7 @@
 from collections import defaultdict
 import csv
 import io
+import re
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -136,19 +137,28 @@ def analytics_overview(
     )
 
 
-_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+# Spaces do not make a formula character harmless, here or after a delimiter below.
+_FORMULA_AT_START = re.compile(r"[\t\r]|[^\S\t\r\n]*[=+\-@]")
+
+
+# A formula character that would start a cell in a reader that splits on ";" (decimal-comma locales
+# such as fr/vi), tab or a line break. Quoting does not help there: quotes only protect a field when
+# they follow the delimiter that reader uses.
+_FORMULA_AFTER_DELIMITER = re.compile(r"""([;\t\r\n](?:"|[^\S\t\r\n])*)(?=[=+\-@])""")
 
 
 def csv_safe(value: object) -> object:
     """Stop spreadsheet apps from running cell text as a formula (CSV/formula injection).
 
-    Titles and notes are typed by users; a title such as `=HYPERLINK(...)` would otherwise run when
-    a supervisor opens the export in Excel or Sheets. Only strings are touched, so numbers keep
-    their sign.
+    Titles and notes are typed by users; a title such as `=HYPERLINK(...)` or `x;=HYPERLINK(...)`
+    would otherwise run when a supervisor opens the export in Excel or Sheets. Only strings are
+    touched, so numbers keep their sign.
     """
-    if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
-        return "'" + value
-    return value
+    if not isinstance(value, str):
+        return value
+    if _FORMULA_AT_START.match(value):
+        value = "'" + value
+    return _FORMULA_AFTER_DELIMITER.sub(r"\1'", value)
 
 
 @router.get("/api/analytics/export.csv")
@@ -159,8 +169,6 @@ def export_sessions_csv(
     sessions = db.scalars(session_query().order_by(CallSession.started_at.desc())).all()
 
     buf = io.StringIO()
-    # Quote every field: a spreadsheet that splits on ";" (decimal-comma locales such as fr/vi)
-    # would otherwise split an unquoted "x;=FORMULA()" title into a live formula cell.
     writer = csv.writer(buf, quoting=csv.QUOTE_ALL)
     writer.writerow(
         [
@@ -171,6 +179,7 @@ def export_sessions_csv(
     )
     for s in sessions:
         rev = latest_review(s)
+        analysed = s.overall_emotion is not None  # else the shares are unknown, not 0 (the dashboard shows "—")
         row = [
             s.id,
             s.title,
@@ -182,10 +191,10 @@ def export_sessions_csv(
             round(s.duration_s, 2),
             round(s.speech_s, 2),
             s.overall_emotion or "",
-            round(s.anger_share, 4),
-            round(s.happiness_share, 4),
-            round(s.neutral_share, 4),
-            round(s.sadness_share, 4),
+            round(s.anger_share, 4) if analysed else "",
+            round(s.happiness_share, 4) if analysed else "",
+            round(s.neutral_share, 4) if analysed else "",
+            round(s.sadness_share, 4) if analysed else "",
             s.flagged,
             rev.score if rev else "",
             rev.status if rev else "",

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useAuth } from "../context/AuthContext";
-import { completeSession, createQAReview } from "../lib/api";
+import { ApiError, completeSession, createQAReview } from "../lib/api";
 import { errorMessage } from "../lib/format";
 import type { ReviewStatus, SessionDetailOut } from "../types/api";
 
@@ -18,15 +18,8 @@ export function SessionQAPanel({ session, onReload }: SessionQAPanelProps) {
   const [submitting, setSubmitting] = useState(false);
   // Separate from page load errors, so a failed submit keeps the page (and typed notes) on screen.
   const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewSaved, setReviewSaved] = useState(false);
   const [endError, setEndError] = useState<string | null>(null);
-
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   const isOwnCall = user?.role === "agent" && session.agent_id === user.id;
 
@@ -35,17 +28,24 @@ export function SessionQAPanel({ session, onReload }: SessionQAPanelProps) {
     if (score === null) return;
     setSubmitting(true);
     setReviewError(null);
+    setReviewSaved(false);
     try {
       await createQAReview(session.id, { score, status, notes });
-      if (mountedRef.current) {
-        setNotes("");
-        setScore(null);
-      }
+      setReviewSaved(true);
+      setNotes("");
+      setScore(null);
+      setStatus("reviewed");
       await onReload();
     } catch (err) {
-      if (mountedRef.current) setReviewError(errorMessage(err, "Failed to submit QA review"));
+      if (err instanceof ApiError && err.status === 0) {
+        // No answer: the server may have saved it, and a review cannot be deleted.
+        await onReload();
+        setReviewError("The server did not answer, so the review may have been saved. Check the list below before submitting again.");
+      } else {
+        setReviewError(errorMessage(err, "Failed to submit QA review"));
+      }
     } finally {
-      if (mountedRef.current) setSubmitting(false);
+      setSubmitting(false);
     }
   };
 
@@ -59,10 +59,10 @@ export function SessionQAPanel({ session, onReload }: SessionQAPanelProps) {
       await completeSession(session.id);
       await onReload();
     } catch (err) {
-      if (mountedRef.current) setEndError(errorMessage(err, "Failed to end the session"));
+      setEndError(errorMessage(err, "Failed to end the session"));
       void onReload(); // show what the session is now (e.g. its client ended it meanwhile)
     } finally {
-      if (mountedRef.current) setSubmitting(false);
+      setSubmitting(false);
     }
   };
 
@@ -72,7 +72,7 @@ export function SessionQAPanel({ session, onReload }: SessionQAPanelProps) {
         QA Reviews ({session.reviews.length})
       </h2>
 
-      {(isSupervisor || isOwnCall) && session.status !== "completed" && (
+      {session.status !== "completed" && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800 space-y-2">
           <p>Session is still active — QA review unlocks once completed.</p>
           {/* The server lets an admin end any call, and an agent their own. */}
@@ -83,7 +83,7 @@ export function SessionQAPanel({ session, onReload }: SessionQAPanelProps) {
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleEndSession()}
-                className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                className="rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
               >
                 {submitting ? "Ending..." : "Mark Call as Ended"}
               </button>
@@ -105,7 +105,7 @@ export function SessionQAPanel({ session, onReload }: SessionQAPanelProps) {
       )}
       {isSupervisor && session.status === "completed" && session.agent_id !== user?.id && (
         <form onSubmit={(e) => void handleSubmitReview(e)} className="space-y-3 rounded-lg bg-slate-50 p-4 border border-slate-200">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="qa-score" className="block text-xs font-semibold text-slate-600 mb-1">
                 QA Score (1–5)
@@ -140,14 +140,14 @@ export function SessionQAPanel({ session, onReload }: SessionQAPanelProps) {
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               >
                 <option value="reviewed">Reviewed</option>
-                <option value="escalated">Escalated</option>
+                <option value="escalated">Escalated (flags the call for good)</option>
               </select>
             </div>
           </div>
 
           <div>
             <label htmlFor="qa-notes" className="block text-xs font-semibold text-slate-600 mb-1">
-              QA Notes
+              QA Notes (the agent can read them)
             </label>
             <textarea
               disabled={submitting}
@@ -168,6 +168,11 @@ export function SessionQAPanel({ session, onReload }: SessionQAPanelProps) {
           >
             {submitting ? "Saving..." : "Submit QA Review"}
           </button>
+          {reviewSaved && (
+            <p role="status" className="text-xs text-emerald-700">
+              Review saved.
+            </p>
+          )}
           {reviewError && (
             <p role="alert" className="text-xs text-red-700">
               {reviewError}
@@ -187,7 +192,7 @@ export function SessionQAPanel({ session, onReload }: SessionQAPanelProps) {
                 {rev.status}
               </span>
             </div>
-            {rev.notes && <p className="mt-1 text-slate-600">{rev.notes}</p>}
+            {rev.notes && <p className="mt-1 whitespace-pre-wrap break-words text-slate-600">{rev.notes}</p>}
             <div className="mt-1 text-xs text-slate-500">
               {new Date(rev.created_at).toLocaleString()}
             </div>

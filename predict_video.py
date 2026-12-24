@@ -33,7 +33,7 @@ import json
 import os
 import sys
 
-from mtkd4ser.cli_sync import SyncFailed, resolve_sync_config, sign_in, sync_result_to_api
+from mtkd4ser.cli_sync import SyncFailed, input_name, resolve_sync_config, sign_in, sync_result_to_api
 from mtkd4ser.constants import LABELS
 from mtkd4ser.inference import (EmotionPredictor, clock, fixed_segments, load_audio, speech_segments, to_srt,
                                 write_subtitled_video)
@@ -46,7 +46,10 @@ def _output_path(path: str, out_dir: str) -> str:
     """A bare file name goes into out_dir; a path that names a folder is used as given."""
     path = os.path.expanduser(path)
     final = os.path.join(out_dir, path) if not os.path.dirname(path) else path
-    os.makedirs(os.path.dirname(os.path.abspath(final)), exist_ok=True)
+    parent = os.path.dirname(os.path.abspath(final))
+    os.makedirs(parent, exist_ok=True)
+    if os.path.isdir(final) or not os.access(final if os.path.exists(final) else parent, os.W_OK):
+        sys.exit(f"cannot write the output file {final}")
     return final
 
 
@@ -76,6 +79,20 @@ def main(argv=None):
                    help="session language tag for --sync-url (default: unknown)")
     p.add_argument("--title", default=None, help="session title for metadata sync (default: input basename)")
     a = p.parse_args(argv)
+    # The output paths first: a bad one must not show up after the analysis and the sync.
+    out_dir = os.path.expanduser(a.out_dir)
+    if a.subtitles:
+        stem = os.path.splitext(input_name(a.input))[0] + "_emotions"
+        a.srt, a.video_out = a.srt or stem + ".srt", a.video_out or stem + ".mp4"
+    for name in ("json", "csv", "srt", "video_out"):
+        if getattr(a, name):
+            setattr(a, name, _output_path(getattr(a, name), out_dir))
+    if a.video_out and os.path.abspath(a.video_out) == os.path.abspath(a.input):
+        sys.exit("--video-out must differ from the input file")
+    if not os.path.isfile(a.model):
+        sys.exit(f"Model checkpoint not found: {a.model}\n" + __doc__.split("Default model:")[1])
+    if "://" not in a.input and not os.path.isfile(a.input):  # ffmpeg also reads URLs
+        sys.exit(f"Input file not found: {a.input}")
     # Before the (slow) analysis, so a bad --sync-url, a password prompt or a wrong password shows
     # up straight away instead of after minutes of work.
     try:
@@ -89,17 +106,16 @@ def main(argv=None):
     transformers.logging.set_verbosity_error()
     transformers.logging.disable_progress_bar()
 
-    model = a.model
-    if not os.path.isfile(model):
-        sys.exit(f"Model checkpoint not found: {a.model}\n" + __doc__.split("Default model:")[1])
-
-    audio = load_audio(a.input)
+    try:
+        audio = load_audio(a.input)
+    except RuntimeError as e:
+        sys.exit(str(e))
     segs = (fixed_segments(audio, window_s=a.window) if a.segment == "fixed"
             else speech_segments(audio, max_len_s=a.max_len))
     if not segs:
         sys.exit(f"No speech found in {a.input} ({len(audio) / 16000:.1f} s of audio).")
 
-    pred = EmotionPredictor(model, device=a.device)
+    pred = EmotionPredictor(a.model, device=a.device)
     r = pred.predict(audio, segs)
     r["input"] = a.input
 
@@ -121,14 +137,6 @@ def main(argv=None):
         print("\n[sync] interrupted: the timeline was not fully synced; writing the local outputs")
         sync_failed = True
 
-    out_dir = os.path.expanduser(a.out_dir)
-    if a.subtitles:
-        stem = os.path.splitext(os.path.basename(a.input))[0] + "_emotions"
-        a.srt, a.video_out = a.srt or stem + ".srt", a.video_out or stem + ".mp4"
-    for name in ("json", "csv", "srt", "video_out"):
-        if getattr(a, name):
-            setattr(a, name, _output_path(getattr(a, name), out_dir))
-
     if a.json:
         with open(a.json, "w") as f:
             json.dump(r, f, indent=2)
@@ -147,8 +155,6 @@ def main(argv=None):
                 f.write(to_srt(r["segments"], show_time=show_time))
             print(f"[srt] {a.srt}")
         if a.video_out:
-            if os.path.abspath(a.video_out) == os.path.abspath(a.input):
-                sys.exit("--video-out must differ from the input file")
             try:
                 how = write_subtitled_video(a.input, to_srt(r["segments"], show_time=show_time), a.video_out)
             except RuntimeError as e:
@@ -157,7 +163,9 @@ def main(argv=None):
             print(f"[video] {a.video_out} (subtitles {'burned into the picture' if how == 'burned' else 'as a soft track'})")
 
     if sync_failed:
-        sys.exit("[sync] the timeline was not synced (see the warning above); the local outputs were saved.")
+        saved = ("the local outputs were saved." if a.json or a.csv or a.srt or a.video_out
+                 else "it is printed above; add --json or --csv to keep it.")
+        sys.exit(f"[sync] the timeline was not synced (see the warning above); {saved}")
     return r
 
 

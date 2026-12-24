@@ -9,7 +9,7 @@ export class Timeline {
     this.entries = [];
   }
 
-  // entry: {start, end, state: "emotion" | "uncertain" | "no-speech" | "skipped" (model still busy),
+  // entry: {start, end, state: "emotion" | "uncertain" | "no-speech" | "skipped" (model busy or failed),
   //         label (smoothed, or null), raw (per-window probs, or null), smoothed (probs, or null)}
   // Entries are kept in window order (by end time). A window skipped while the model was busy is
   // recorded before the in-flight result for the EARLIER window arrives, so arrival order is not
@@ -29,8 +29,6 @@ export class Timeline {
       speech += 1;
     }
     return {
-      windows: this.entries.length,
-      speechWindows: speech,
       skippedWindows: this.entries.filter(e => e.state === "skipped").length,
       share: Object.fromEntries(this.labels.map(l => [l, speech ? counts[l] / speech : 0])),
     };

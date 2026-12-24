@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, require_admin, require_supervisor
+from app.config import settings
 from app.database import get_db
 from app.models import Alert, AlertRule, User
 from app.schemas import PAGE_LIMIT_DEFAULT, PAGE_LIMIT_MAX, AlertOut, AlertRuleOut, AlertRuleUpdate
@@ -70,7 +71,9 @@ def acknowledge_alert(
         db.refresh(alert)
         # Other supervisors drop it from their open-alert lists (sent after the response).
         background_tasks.add_task(alert_ws_manager.broadcast, {"type": "ack", "data": {"id": alert.id}})
-    return alert_out(alert)
+    out = alert_out(alert)
+    db.close()  # as in ingest_events: a slow broadcast must not hold the connection
+    return out
 
 
 @router.get("/api/alert-rules", response_model=list[AlertRuleOut])
@@ -109,6 +112,12 @@ async def alerts_websocket(websocket: WebSocket):
     alert and `{"type": "ack", "data": {"id": ...}}` when one is acknowledged.
     The token goes in a message rather than the URL so it never lands in access logs.
     """
+    # CORS does not cover WebSockets: without this, any web page open on a supervisor's machine could
+    # hold that address's unauthenticated slots. Clients that are not browsers send no Origin.
+    origin = websocket.headers.get("origin")
+    if origin is not None and origin not in settings.cors_origin_list:
+        await websocket.close(code=WS_POLICY_VIOLATION)
+        return
     client = websocket.client.host if websocket.client else "unknown"
     if (_pending_ws_auth[client] >= MAX_PENDING_WS_AUTH_PER_CLIENT
             or _pending_ws_auth.total() >= MAX_PENDING_WS_AUTH):

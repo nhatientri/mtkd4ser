@@ -146,9 +146,9 @@ class PredictionHandler(BaseHTTPRequestHandler):
             # for audio of 8 s or less, so this is a single clip and log_probs below are exact
             # log-softmax logits. (A mean over several segments would not be temperature-scalable.)
             assert len(segments) == 1, segments
-            clips = [audio[int(s * SAMPLING_RATE): int(e * SAMPLING_RATE)] for s, e in segments]
-            weights = np.array([e - s for s, e in segments])
-            probs = (self.server.predictor.probabilities(clips) * weights[:, None]).sum(0) / weights.sum()
+            start, end = segments[0]
+            clip = audio[int(start * SAMPLING_RATE): int(end * SAMPLING_RATE)]
+            probs = self.server.predictor.probabilities([clip])[0]
         except Exception as error:
             print(f"Prediction failed: {error}", flush=True)
             self.respond(500, {"error": "The model could not analyze this window. Check the server terminal."})

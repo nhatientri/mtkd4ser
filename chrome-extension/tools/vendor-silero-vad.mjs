@@ -7,7 +7,6 @@ import {resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 
 export const SILERO_VAD_VERSION = "v6.3";
-export const SILERO_VAD_COMMIT = "63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01";
 export const SILERO_VAD_MODEL_URL =
   "https://raw.githubusercontent.com/snakers4/silero-vad/v6.3/src/silero_vad/data/silero_vad.onnx";
 export const SILERO_VAD_LICENSE_URL =
@@ -85,8 +84,6 @@ export async function ensureSileroVad({
   }
 
   return {
-    modelPath: fileURLToPath(modelUrl),
-    licensePath: fileURLToPath(licenseUrl),
     bytes: SILERO_VAD_BYTES,
     sha256: SILERO_VAD_SHA256,
     cached: modelValid && licenseValid,

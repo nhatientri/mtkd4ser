@@ -1,11 +1,11 @@
 // Inference backends behind one interface:
-//   await predictor.load()              → {labels, temperature, threshold, calibrated, model}
+//   await predictor.load()              → {labels, temperature, threshold, calibrated, model, backend}
 //   await predictor.predict(x16k, sig)  → array of 4 scores whose softmax is the class probabilities
 //                                         (logits or log-probabilities; temperature applies to either)
 
 import {MODEL_RATE, toInt16} from "./resample.js";
 
-export const SERVER_URL = "http://127.0.0.1:8765";
+const SERVER_URL = "http://127.0.0.1:8765";
 
 export class BusyError extends Error {}
 
@@ -83,7 +83,6 @@ export class OnnxPredictor {
     this._pending = new Map();
     this._loadPromise = null;
     this._loadedResult = null;
-    this._hasLoadedOnce = false;
   }
 
   _createWorker() {
@@ -117,13 +116,7 @@ export class OnnxPredictor {
       const cleanup = () => {
         signal?.removeEventListener("abort", onAbort);
       };
-      const onAbort = () => {
-        this._pending.delete(id);
-        cleanup();
-        const err = abortErrorFrom(signal);
-        this._terminateWorker(err);
-        reject(err);
-      };
+      const onAbort = () => this._terminateWorker(abortErrorFrom(signal));  // rejects every pending entry
       this._pending.set(id, {
         resolve: value => {
           cleanup();
@@ -168,7 +161,6 @@ export class OnnxPredictor {
       });
       this.loadMs = data.result.loadMs;
       this._loadedResult = data.result;
-      this._hasLoadedOnce = true;
       return data.result;
     } catch (error) {
       this._terminateWorker(error);
@@ -178,10 +170,8 @@ export class OnnxPredictor {
 
   async _ensureWorkerLoaded(signal) {
     if (signal?.aborted) throw abortErrorFrom(signal);
+    // No extra await once loaded, so an abort always reaches (and stops) the running inference.
     if (this.worker && this._loadedResult) return this._loadedResult;
-    if (!this._hasLoadedOnce && !this._loadPromise) {
-      throw new Error("OnnxPredictor.load() must be called before predict().");
-    }
     if (!this.worker || !this._loadPromise) {
       this._loadPromise = this._spawnAndLoad();
     }
@@ -213,7 +203,6 @@ export class OnnxPredictor {
   }
 
   async predict(samples16k, signal) {
-    if (signal?.aborted) throw abortErrorFrom(signal);
     await this._ensureWorkerLoaded(signal);
     const copy = Float32Array.from(samples16k);
     const data = await this._postToWorker({type: "predict", samples: copy}, [copy.buffer], signal);
@@ -221,5 +210,4 @@ export class OnnxPredictor {
   }
 }
 
-export const BACKENDS = {browser: "In this browser", server: "Local Python server"};
 export const DEFAULT_BACKEND = "browser";

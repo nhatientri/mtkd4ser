@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {pathToFileURL} from "node:url";
 import {resample, toInt16, MODEL_RATE} from "../resample.js";
 import {speechGate} from "../vad.js";
-import {SileroVadGate, SILERO_VAD_DEFAULTS, SILERO_SHA256} from "../silero-vad.js";
+import {SileroVadGate, SILERO_VAD_DEFAULTS} from "../silero-vad.js";
 import {
   SILERO_VAD_BYTES,
   SILERO_VAD_SHA256,
@@ -262,7 +262,6 @@ test("SileroVadGate falls back to energy gate when load or inference fails", asy
 });
 
 test("vendor-silero-vad verifies SHA-256 and size, and validates vendored asset if present", async t => {
-  assert.equal(SILERO_SHA256, SILERO_VAD_SHA256);
   assert.throws(() => verifyModelBuffer(Buffer.from("wrong-size")), /size mismatch/);
   assert.throws(() => verifyModelBuffer(Buffer.alloc(SILERO_VAD_BYTES, 0)), /SHA-256 mismatch/);
 

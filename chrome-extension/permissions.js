@@ -27,7 +27,7 @@ function saveMicChoice(deviceId, label) {
   });
 }
 
-async function populateMicDevices(savedDeviceId = null, persistInitial = false) {
+async function populateMicDevices(savedDeviceId, persistInitial) {
   const devices = await navigator.mediaDevices.enumerateDevices();
   const inputs = devices.filter(d => d.kind === "audioinput");
 
@@ -66,40 +66,45 @@ async function populateMicDevices(savedDeviceId = null, persistInitial = false) 
   return inputs;
 }
 
-async function initMic() {
-  const saved = await chrome.storage.local.get({micDeviceId: null, micLabel: ""});
-  let permState = "prompt";
-  try {
-    const status = await navigator.permissions?.query?.({name: "microphone"});
-    if (status) {
-      permState = status.state;
-      status.onchange = () => {
-        if (status.state === "granted") {
-          setBadge(micPermBadge, "authenticated", "Granted");
-        } else if (status.state === "denied") {
-          setBadge(micPermBadge, "attention", "Denied");
-        } else {
-          setBadge(micPermBadge, "disconnected", "Not granted");
-        }
-      };
-    }
-  } catch {
-    // permissions.query("microphone") may be unavailable in some contexts
-  }
-
-  if (permState === "granted") {
+function showPermission(state) {
+  if (state === "granted") {
     setBadge(micPermBadge, "authenticated", "Granted");
-    const inputs = await populateMicDevices(saved.micDeviceId, false);
-    micStatus.textContent = inputs.length > 0
-      ? `Microphone access granted (${inputs.length} input${inputs.length === 1 ? "" : "s"} found).`
-      : "Microphone access granted, but no audio input devices were found.";
-  } else if (permState === "denied") {
+    micStatus.textContent = "Microphone access granted.";
+  } else if (state === "denied") {
     setBadge(micPermBadge, "attention", "Denied");
     micStatus.textContent = "Microphone access is blocked in Chrome site settings for this extension.";
   } else {
     setBadge(micPermBadge, "disconnected", "Not granted");
     micStatus.textContent = "Click Grant Microphone Access to enable agent-side transcription.";
   }
+}
+
+async function initMic() {
+  let permState = "prompt";
+  try {
+    const status = await navigator.permissions?.query?.({name: "microphone"});
+    if (status) {
+      permState = status.state;
+      status.onchange = () => {
+        showPermission(status.state);
+        // Allowed in the site settings. (The Grant button lists the devices itself.)
+        if (status.state === "granted" && !grantMicBtn.disabled) showDevices().catch(() => {});
+      };
+    }
+  } catch {
+    // permissions.query("microphone") may be unavailable in some contexts
+  }
+
+  showPermission(permState);
+  if (permState === "granted") await showDevices();
+}
+
+async function showDevices() {
+  const saved = await chrome.storage.local.get({micDeviceId: null});
+  const inputs = await populateMicDevices(saved.micDeviceId, false);
+  micStatus.textContent = inputs.length > 0
+    ? `Microphone access granted (${inputs.length} input${inputs.length === 1 ? "" : "s"} found).`
+    : "Microphone access granted, but no audio input devices were found.";
 }
 
 grantMicBtn.addEventListener("click", async () => {

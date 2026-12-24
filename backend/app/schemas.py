@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator, model_validator
 
 # Session and alert lists come in pages: `limit` rows (default 100, at most 500) after `offset`.
 PAGE_LIMIT_DEFAULT = 100
@@ -25,9 +25,21 @@ Seconds = Annotated[float, Field(ge=0.0, le=MAX_SESSION_SECONDS)]
 
 
 class StrictInput(BaseModel):
-    """Base for request bodies: reject NaN/Infinity (JSON parsers accept them) and unknown fields."""
+    """Base for request bodies: reject NaN/Infinity (JSON parsers accept them), unknown fields, and
+    NUL characters (PostgreSQL text columns refuse them, which would be a 500 instead of a 422)."""
 
     model_config = ConfigDict(allow_inf_nan=False, extra="forbid")
+
+    @field_validator("*")
+    @classmethod
+    def _no_nul(cls, value: object) -> object:
+        if isinstance(value, str) and "\x00" in value:
+            raise ValueError("must not contain NUL characters")
+        return value
+
+
+# Trimmed before the length check, so a name of only spaces is refused.
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
 
 
 def _normalise_email(value: str) -> str:
@@ -51,7 +63,7 @@ class PasswordChange(StrictInput):
 
 class UserCreate(StrictInput):
     email: EmailStr
-    full_name: str = Field(min_length=1, max_length=255)
+    full_name: Name
     password: str = Field(min_length=8, max_length=256)
     role: UserRole = "agent"
 
@@ -59,7 +71,7 @@ class UserCreate(StrictInput):
 
 
 class UserUpdate(StrictInput):
-    full_name: str | None = Field(default=None, min_length=1, max_length=255)
+    full_name: Name | None = None
     role: UserRole | None = None
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=8, max_length=256)  # admin reset of a forgotten one
@@ -94,7 +106,7 @@ class EmotionEventIn(StrictInput):
     Per state:
     - "emotion": a speech window with a displayed label; `emotion` and `probs` required.
     - "uncertain": a speech window the extension abstained on; `probs` required, no `emotion`/`confidence`.
-    - "no-speech" / "skipped" (model busy): no `emotion`, `confidence` or `probs`.
+    - "no-speech" / "skipped" (model busy or failed): no `emotion`, `confidence` or `probs`.
     """
 
     start_s: Seconds
@@ -143,7 +155,7 @@ class EmotionEventOut(BaseModel):
 
 class SessionCreate(StrictInput):
     source: SessionSource = "chrome_extension"
-    title: str = Field(default="Live Call Session", min_length=1, max_length=255)
+    title: Name = "Live Call Session"
     language: LanguageCode = "en"
     # Optional, one per call: sending the same key again returns the session it already created.
     client_key: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9:._-]+$")
@@ -299,7 +311,7 @@ class TranscriptListOut(BaseModel):
 class AlertRuleUpdate(StrictInput):
     """Partial update: omit a field to keep it. Rule changes apply to windows posted afterwards."""
 
-    name: str | None = Field(default=None, min_length=1, max_length=128)
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)] | None = None
     emotion: EmotionLabel | None = None
     min_confidence: Probability | None = None
     consecutive_windows: int | None = Field(default=None, ge=1, le=20)

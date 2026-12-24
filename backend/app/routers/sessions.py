@@ -414,48 +414,24 @@ def list_session_transcripts(
             .order_by(TranscriptTurn.start_ms.asc(), TranscriptTurn.end_ms.asc(), TranscriptTurn.id.asc())
         ).all()
     )
+    needle = q.strip().lower() if q is not None else ""
+    matching = [
+        turn for turn in turns
+        if (speaker is None or turn.speaker == speaker) and needle in turn.text.lower()
+    ]
+    page = matching[offset : offset + limit]
     events = (
-        list(
-            db.scalars(
-                select(EmotionEvent)
-                .where(EmotionEvent.session_id == sess.id)
-                .order_by(EmotionEvent.start_s.asc(), EmotionEvent.end_s.asc())
-            ).all()
-        )
-        if turns
+        db.scalars(select(EmotionEvent).where(EmotionEvent.session_id == sess.id)).all()
+        if page
         else []
     )
-    alignments = align_transcript_turns(turns, events)
-
-    needle = q.strip().lower() if q is not None else ""
-    paired = []
-    for turn, aligned in zip(turns, alignments):
-        if speaker is not None and turn.speaker != speaker:
-            continue
-        if needle and needle not in turn.text.lower():
-            continue
-        paired.append((turn, aligned))
-
-    total = len(paired)
-    page = paired[offset : offset + limit]
     out_turns = [
-        TranscriptTurnOut(
-            id=turn.id,
-            client_turn_id=turn.client_turn_id,
-            speaker=turn.speaker,
-            locale=turn.locale,
-            text=turn.text,
-            start_ms=turn.start_ms,
-            end_ms=turn.end_ms,
-            is_final=turn.is_final,
-            created_at=turn.created_at,
-            **aligned,
-        )
-        for turn, aligned in page
+        TranscriptTurnOut.model_validate(turn).model_copy(update=aligned)
+        for turn, aligned in zip(page, align_transcript_turns(page, events))
     ]
     return TranscriptListOut(
         session_id=sess.id,
-        total=total,
+        total=len(matching),
         limit=limit,
         offset=offset,
         turns=out_turns,

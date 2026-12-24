@@ -20,7 +20,6 @@ const WS_POLICY_VIOLATION = 1008;
 
 const AlertContext = createContext<AlertContextValue | undefined>(undefined);
 
-
 export function AlertProvider({ children }: { children: ReactNode }) {
   const { user, token, isSupervisor } = useAuth();
   const [unacknowledgedAlerts, setUnacknowledgedAlerts] = useState<AlertOut[]>([]);
@@ -50,6 +49,7 @@ export function AlertProvider({ children }: { children: ReactNode }) {
       if (pendingRefreshRef.current === pending) pendingRefreshRef.current = null;
     }
   }, [user]);
+
   /** An alert was acknowledged (here, or by another supervisor): it is no longer open. */
   const forgetAlert = useCallback((alertId: string) => {
     pendingRefreshRef.current?.acked.add(alertId); // a refresh already under way must not bring it back
@@ -65,13 +65,16 @@ export function AlertProvider({ children }: { children: ReactNode }) {
     void refreshAlerts();
   }, [refreshAlerts]);
 
+  // Agents get no live stream (alerts are for supervisors), so their badge needs the poll. For
+  // supervisors it is the fallback for a socket that died without the browser noticing.
   useEffect(() => {
     if (!token) return;
-    if (!isSupervisor) {
-      // Agents get no live stream (alerts are for supervisors); poll so their badge stays current.
-      const timer = window.setInterval(() => void refreshAlertsRef.current(), 30000);
-      return () => window.clearInterval(timer);
-    }
+    const timer = window.setInterval(() => void refreshAlertsRef.current(), isSupervisor ? 60000 : 30000);
+    return () => window.clearInterval(timer);
+  }, [token, isSupervisor]);
+
+  useEffect(() => {
+    if (!token || !isSupervisor) return;
     setWsStatus("connecting");
 
     let closedIntentionally = false;

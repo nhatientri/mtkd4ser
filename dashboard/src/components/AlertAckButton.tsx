@@ -57,7 +57,7 @@ export function AlertAckButton({
 
   const buttonClass =
     variant === "onRed"
-      ? "rounded-md bg-white/20 hover:bg-white/30 px-2.5 py-1 text-xs font-semibold disabled:opacity-50"
+      ? "rounded-md bg-white hover:bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 disabled:opacity-50"
       : "rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50";
 
   return (
@@ -66,7 +66,7 @@ export function AlertAckButton({
         {busy ? "Acknowledging..." : "Acknowledge"}
       </button>
       {error && (
-        <span role="alert" className={variant === "onRed" ? "text-xs text-red-100" : "text-xs text-red-700"}>
+        <span role="alert" className={variant === "onRed" ? "text-xs text-white" : "text-xs text-red-700"}>
           {error}
         </span>
       )}
