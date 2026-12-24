@@ -969,10 +969,10 @@ def build_fig_5_1() -> tuple[str, int, int]:
 
         <!-- Cache z_t -> Router -->
         <line x1="742" y1="202" x2="742" y2="288" stroke="#2563eb" stroke-width="2" marker-end="url(#arB)"/>
-        <text x="790" y="250" font-size="11.5" font-weight="600" fill="#1d4ed8">Logits z_t [B, K, 4]</text>
+        <text x="752" y="276" font-size="11.2" font-weight="600" fill="#1d4ed8" stroke="#ffffff" stroke-width="3.8" paint-order="stroke">Logits z_t [B, K, 4]</text>
         <!-- Cache z_t -> KL Box -->
         <line x1="810" y1="175" x2="933" y2="175" stroke="#2563eb" stroke-width="2" marker-end="url(#arB)"/>
-        <text x="872" y="166" font-size="11.5" font-weight="600" fill="#1d4ed8" text-anchor="middle">z_t [B, K, 4]</text>
+        <text x="872" y="166" font-size="11.5" font-weight="600" fill="#1d4ed8" text-anchor="middle" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">z_t [B, K, 4]</text>
 
         <!-- Student z_s -> Router -->
         <line x1="540" y1="347" x2="603" y2="347" stroke="#059669" stroke-width="2" marker-end="url(#arG)"/>
@@ -980,7 +980,7 @@ def build_fig_5_1() -> tuple[str, int, int]:
 
         <!-- Student z_s -> KL Box -->
         <path d="M 540 318 L 570 318 L 570 238 L 933 238" fill="none" stroke="#059669" stroke-width="1.8" marker-end="url(#arG)"/>
-        <text x="865" y="230" font-size="11" font-weight="700" fill="#047857" text-anchor="middle">z_s [B, 4]</text>
+        <text x="890" y="254" font-size="11.2" font-weight="700" fill="#047857" text-anchor="middle" stroke="#ffffff" stroke-width="3.8" paint-order="stroke">z_s [B, 4]</text>
 
         <!-- Student z_s -> Combined Loss -->
         <path d="M 407 394 L 407 500 L 603 500" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arG)"/>
@@ -988,7 +988,7 @@ def build_fig_5_1() -> tuple[str, int, int]:
 
         <!-- Router w -> KL Box -->
         <path d="M 880 347 L 995 347 L 995 252" fill="none" stroke="#d97706" stroke-width="2" marker-end="url(#arO)"/>
-        <text x="942" y="338" font-size="11.5" font-weight="700" fill="#b45309">Trọng số w[b, k]</text>
+        <text x="936" y="338" font-size="11.5" font-weight="700" fill="#b45309" text-anchor="middle">Trọng số w[b, k]</text>
 
         <!-- KL Box -> Combined Loss -->
         <line x1="1095" y1="250" x2="1095" y2="456" stroke="#4f46e5" stroke-width="2.2" marker-end="url(#arB)"/>
