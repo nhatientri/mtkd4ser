@@ -174,6 +174,7 @@ test("stop() while speechGate or predict is in flight prevents post-stop record 
 function setupTwoWayMocks(t, {
   availableState = "available",
   micError = null,
+  micAnswer = null,  // a promise the microphone request waits for
   onInstall = null,
   hangStop = false,
 } = {}) {
@@ -230,6 +231,7 @@ function setupTwoWayMocks(t, {
       order.push("mic-getUserMedia");
       micConstraints = audio;
       if (micError) throw micError;
+      await micAnswer;
       return micStream;
     },
   }});
@@ -556,4 +558,65 @@ test("the microphone is released when agent transcription ends by itself; the ca
   assert.equal(mid.status, "active");
   assert.equal(mid.transcription.mode, "customer-only");
   await ctx.send("stop");
+});
+
+// Start waits a bounded time for the channels. Mocked timers skip that wait; setImmediate stays real.
+async function startWithUnansweredMic(t, ctx, tabId) {
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  let started;
+  ctx.send("start", {
+    streamId: "capture-id",
+    tabId,
+    transcription: {transcriptionEnabled: true, micEnabled: true, customerLocale: "en-US", agentLocale: "en-US"},
+  }).then(reply => { started = reply; });
+  const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise(resolve => setImmediate(resolve)); };
+  for (let i = 0; i < 500 && !ctx.order.includes("mic-getUserMedia"); i += 1) await settle();
+  assert.ok(ctx.order.includes("mic-getUserMedia"));
+  await settle();
+  assert.equal(started, undefined);  // a normal start still reports its channels in the reply
+  t.mock.timers.tick(2000);
+  await settle();
+  t.mock.timers.reset();
+  return started;
+}
+
+test("a microphone request that stays unanswered does not hold up Start; the agent joins when it is answered", async t => {
+  let answer;
+  const ctx = setupTwoWayMocks(t, {micAnswer: new Promise(resolve => { answer = resolve; })});
+  t.mock.method(OnnxPredictor.prototype, "load", async () => ({temperature: 1, threshold: 0}));
+  await import("../offscreen.js?micpending=1");
+  const started = await startWithUnansweredMic(t, ctx, 16);
+  assert.equal(started?.status, "active");
+  assert.equal(started.transcription.mode, "customer-only");
+  assert.equal(started.transcription.agent.status, "starting");
+  assert.equal(started.transcription.slow, true);
+  assert.ok(ctx.broadcasts.some(m => m.view?.transcription?.slow));  // for other open panels
+
+  ctx.broadcasts.length = 0;
+  answer();
+  await sleep(10);
+  const joined = ctx.broadcasts.findLast(m => m.event === "status")?.view;
+  assert.equal(joined?.transcription.mode, "two-way");
+  assert.equal(joined.transcription.slow, false);
+  assert.equal(ctx.recognitions.length, 2);
+  assert.equal((await ctx.send("stop")).status, "idle");
+  assert.equal(ctx.micTrack.stopped, true);
+});
+
+test("a microphone request answered after Stop releases the microphone and leaves the ended call alone", async t => {
+  let answer;
+  const ctx = setupTwoWayMocks(t, {micAnswer: new Promise(resolve => { answer = resolve; })});
+  t.mock.method(OnnxPredictor.prototype, "load", async () => ({temperature: 1, threshold: 0}));
+  await import("../offscreen.js?miclate=1");
+  assert.equal((await startWithUnansweredMic(t, ctx, 17))?.status, "active");
+  assert.equal((await ctx.send("stop")).status, "idle");
+  assert.equal(ctx.micTrack.stopped, false);  // not opened yet
+
+  ctx.broadcasts.length = 0;
+  answer();
+  await sleep(10);
+  assert.equal(ctx.micTrack.stopped, true);
+  assert.equal(ctx.recognitions.length, 1);
+  assert.deepEqual(ctx.broadcasts, []);
+  assert.equal((await ctx.send("state")).status, "idle");
 });

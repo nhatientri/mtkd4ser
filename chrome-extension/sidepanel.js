@@ -133,8 +133,8 @@ function renderNow() {
 }
 
 // One line per channel that is not running during a call, with its reason and the next step,
-// so a refused mic or a missing pack is not silent. "starting" (before the channel's own check)
-// and "disabled" (turned off in the settings) are not shown.
+// so a refused mic or a missing pack is not silent. "disabled" (turned off in the settings) is not
+// shown, and "starting" only when it takes long (e.g. a permission question nobody has answered).
 const sentence = text => String(text).replace(/\.+$/, "");
 function channelNotes(tx) {
   if (!tx) return [];
@@ -149,6 +149,9 @@ function channelNotes(tx) {
         + (name === "Agent" ? " If the microphone is the cause, open Mic setup & permissions." : ""));
     } else if (channel?.status === "unavailable") {
       notes.push(`${name} transcription off: ${noPack(channel.locale)}`);
+    } else if (channel?.status === "starting" && tx.slow) {
+      notes.push(`${name} transcription is still starting.`
+        + (name === "Agent" ? " If Chrome or macOS asks for the microphone, answer it." : ""));
     }
   }
   if (tx.agent?.status === "skipped") {

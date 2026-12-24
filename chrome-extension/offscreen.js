@@ -12,6 +12,7 @@ import {ChannelTranscriber, SUPPORTED_ASR_LOCALES, checkLocalAsr} from "./transc
 
 const REQUEST_TIMEOUT_MS = 12_000;
 const DRAIN_TIMEOUT_MS = 1800;
+const CHANNEL_START_TIMEOUT_MS = 2000;
 const vadGate = new SileroVadGate();
 let session;
 let view = {status: "idle", finalizing: false, transcripts: []};
@@ -212,6 +213,149 @@ async function analyse(current, {samples, endFrame, rate}) {
   }
 }
 
+// Start the on-device ASR channels in separate isolated try/catch blocks (never call install() here).
+// May finish long after start() has replied, or after the call: check the session after every await.
+async function startTranscription(current, track, txConfig) {
+  // Capped at the Stop press, so turns committed during the drain never end after the call.
+  const getElapsedMs = () =>
+    Math.max(0, Math.round(Math.min(performance.now(), current.stopPerfMs ?? Infinity) - current.originPerfMs));
+  const onTurn = turn => {
+    if (session !== current) return;
+    current.transcripts.push(turn);
+    broadcast({event: "transcript", turn, transcription: current.transcription});
+  };
+
+  let customerReady = false;
+  if (txConfig.transcriptionEnabled) {
+    try {
+      const customerAvail = await checkLocalAsr(txConfig.customerLocale);
+      if (session !== current || current.stopping) return;
+      if (customerAvail === "available") {
+        const cloneTrack = track.clone();
+        current.asrCloneTrack = cloneTrack;
+        const transcriber = new ChannelTranscriber({
+          speaker: "customer",
+          locale: txConfig.customerLocale,
+          getElapsedMs,
+          onTurn,
+          onStatus: channelStatusHandler(current, "customer"),
+        });
+        await transcriber.start(cloneTrack);
+        if (session !== current || current.stopping) {
+          await transcriber.stopAndDrain(0).catch(() => {});
+          cloneTrack.stop();
+          return;
+        }
+        current.customerTranscriber = transcriber;
+        current.transcription.customer = {
+          enabled: true,
+          status: "active",
+          locale: txConfig.customerLocale,
+        };
+        customerReady = true;
+      } else {
+        current.transcription.customer = {enabled: false, status: "unavailable", locale: txConfig.customerLocale};
+      }
+    } catch (error) {
+      current.asrCloneTrack?.stop();
+      current.asrCloneTrack = null;
+      current.customerTranscriber = null;
+      current.transcription.customer = {
+        enabled: false,
+        status: "error",
+        locale: txConfig.customerLocale,
+        error: error?.message || String(error),
+      };
+    }
+  }
+
+  // The agent channel only runs next to the customer's: record that it was skipped, not "starting".
+  if (!customerReady && current.transcription.agent.status === "starting") {
+    current.transcription.agent = {enabled: false, status: "skipped", locale: txConfig.agentLocale};
+  }
+  if (customerReady && txConfig.micEnabled) {
+    try {
+      const agentAvail = await checkLocalAsr(txConfig.agentLocale);
+      if (session !== current || current.stopping) return;
+      if (agentAvail === "available") {
+        const audioConstraints = {
+          ...(txConfig.micDeviceId ? {deviceId: {ideal: txConfig.micDeviceId}} : {}),
+          autoGainControl: false,
+          echoCancellation: true,
+          noiseSuppression: true,
+        };
+        const micStream = await navigator.mediaDevices.getUserMedia({
+          audio: audioConstraints,
+          video: false,
+        });
+        if (session !== current || current.stopping) {
+          micStream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        current.micStream = micStream;
+        const micTrack = micStream.getAudioTracks()[0];
+        if (!micTrack) throw new Error("No microphone audio track available.");
+        const transcriber = new ChannelTranscriber({
+          speaker: "agent",
+          locale: txConfig.agentLocale,
+          getElapsedMs,
+          onTurn,
+          onStatus: channelStatusHandler(current, "agent"),
+        });
+        await transcriber.start(micTrack);
+        if (session !== current || current.stopping) {
+          await transcriber.stopAndDrain(0).catch(() => {});
+          micStream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        current.agentTranscriber = transcriber;
+        current.transcription.agent = {
+          enabled: true,
+          status: "active",
+          locale: txConfig.agentLocale,
+        };
+        micTrack.addEventListener("ended", () => {
+          if (session !== current || current.stopping) return;
+          // Stays on `current` until drained, so a Stop meanwhile waits for the agent's last words.
+          transcriber.stopAndDrain(DRAIN_TIMEOUT_MS).catch(() => {}).finally(() => {
+            current.agentTranscriber = null;
+            current.micStream?.getTracks().forEach(t => t.stop());
+            current.micStream = null;
+            if (session === current && !current.stopping) {
+              current.transcription.agent = {
+                ...current.transcription.agent,
+                enabled: false,
+                status: "ended",
+                error: "Microphone disconnected",
+              };
+              refreshTranscriptionMode(current);
+              broadcast({event: "status", view: snapshot()});
+            }
+          });
+        }, {once: true});
+      } else {
+        current.transcription.agent = {enabled: false, status: "unavailable", locale: txConfig.agentLocale};
+      }
+    } catch (error) {
+      current.micStream?.getTracks().forEach(t => t.stop());
+      current.micStream = null;
+      current.agentTranscriber = null;
+      current.transcription.agent = {
+        enabled: false,
+        status: "error",
+        locale: txConfig.agentLocale,
+        error: error?.message || String(error),
+      };
+    }
+  }
+
+  // Stop may have been pressed while a channel was starting: do not undo its "finalizing" view.
+  if (session !== current || current.stopping) return;
+  current.transcription.slow = false;
+  refreshTranscriptionMode(current);
+  setView({...view, status: "active", finalizing: false});
+}
+
 async function start({streamId, tabId, backend = DEFAULT_BACKEND, transcription = {}}) {
   if (session) return snapshot();
   const txConfig = {
@@ -302,144 +446,22 @@ async function start({streamId, tabId, backend = DEFAULT_BACKEND, transcription 
       startedAt: Date.now(),
     });
 
-    // 4. Start on-device ASR channels in separate isolated try/catch blocks (never call install() here).
-    // Capped at the Stop press, so turns committed during the drain never end after the call.
-    const getElapsedMs = () =>
-      Math.max(0, Math.round(Math.min(performance.now(), current.stopPerfMs ?? Infinity) - current.originPerfMs));
-    const onTurn = turn => {
-      if (session !== current) return;
-      current.transcripts.push(turn);
-      broadcast({event: "transcript", turn, transcription: current.transcription});
-    };
-
-    let customerReady = false;
-    if (txConfig.transcriptionEnabled) {
-      try {
-        const customerAvail = await checkLocalAsr(txConfig.customerLocale);
-        if (session !== current || current.stopping) return snapshot();
-        if (customerAvail === "available") {
-          const cloneTrack = track.clone();
-          current.asrCloneTrack = cloneTrack;
-          const transcriber = new ChannelTranscriber({
-            speaker: "customer",
-            locale: txConfig.customerLocale,
-            getElapsedMs,
-            onTurn,
-            onStatus: channelStatusHandler(current, "customer"),
-          });
-          await transcriber.start(cloneTrack);
-          if (session !== current || current.stopping) {
-            await transcriber.stopAndDrain(0).catch(() => {});
-            cloneTrack.stop();
-            return snapshot();
-          }
-          current.customerTranscriber = transcriber;
-          current.transcription.customer = {
-            enabled: true,
-            status: "active",
-            locale: txConfig.customerLocale,
-          };
-          customerReady = true;
-        } else {
-          current.transcription.customer = {enabled: false, status: "unavailable", locale: txConfig.customerLocale};
+    // 4. Transcription. Normally it is ready in well under a second and the reply reports it. A
+    // microphone request can stay open for as long as a permission question does, though, and Stop
+    // waits for this reply: after the timeout the call goes on and the channel joins when it can.
+    let timer;
+    const timeout = new Promise(resolve => {
+      timer = setTimeout(() => {
+        if (session === current && !current.stopping) {
+          current.transcription.slow = true;
+          refreshTranscriptionMode(current);
+          broadcast({event: "status", view: snapshot()});
         }
-      } catch (error) {
-        current.asrCloneTrack?.stop();
-        current.asrCloneTrack = null;
-        current.customerTranscriber = null;
-        current.transcription.customer = {
-          enabled: false,
-          status: "error",
-          locale: txConfig.customerLocale,
-          error: error?.message || String(error),
-        };
-      }
-    }
-
-    // The agent channel only runs next to the customer's: record that it was skipped, not "starting".
-    if (!customerReady && current.transcription.agent.status === "starting") {
-      current.transcription.agent = {enabled: false, status: "skipped", locale: txConfig.agentLocale};
-    }
-    if (customerReady && txConfig.micEnabled) {
-      try {
-        const agentAvail = await checkLocalAsr(txConfig.agentLocale);
-        if (session !== current || current.stopping) return snapshot();
-        if (agentAvail === "available") {
-          const audioConstraints = {
-            ...(txConfig.micDeviceId ? {deviceId: {ideal: txConfig.micDeviceId}} : {}),
-            autoGainControl: false,
-            echoCancellation: true,
-            noiseSuppression: true,
-          };
-          const micStream = await navigator.mediaDevices.getUserMedia({
-            audio: audioConstraints,
-            video: false,
-          });
-          if (session !== current || current.stopping) {
-            micStream.getTracks().forEach(t => t.stop());
-            return snapshot();
-          }
-          current.micStream = micStream;
-          const micTrack = micStream.getAudioTracks()[0];
-          if (!micTrack) throw new Error("No microphone audio track available.");
-          const transcriber = new ChannelTranscriber({
-            speaker: "agent",
-            locale: txConfig.agentLocale,
-            getElapsedMs,
-            onTurn,
-            onStatus: channelStatusHandler(current, "agent"),
-          });
-          await transcriber.start(micTrack);
-          if (session !== current || current.stopping) {
-            await transcriber.stopAndDrain(0).catch(() => {});
-            micStream.getTracks().forEach(t => t.stop());
-            return snapshot();
-          }
-          current.agentTranscriber = transcriber;
-          current.transcription.agent = {
-            enabled: true,
-            status: "active",
-            locale: txConfig.agentLocale,
-          };
-          micTrack.addEventListener("ended", () => {
-            if (session !== current || current.stopping) return;
-            // Stays on `current` until drained, so a Stop meanwhile waits for the agent's last words.
-            transcriber.stopAndDrain(DRAIN_TIMEOUT_MS).catch(() => {}).finally(() => {
-              current.agentTranscriber = null;
-              current.micStream?.getTracks().forEach(t => t.stop());
-              current.micStream = null;
-              if (session === current && !current.stopping) {
-                current.transcription.agent = {
-                  ...current.transcription.agent,
-                  enabled: false,
-                  status: "ended",
-                  error: "Microphone disconnected",
-                };
-                refreshTranscriptionMode(current);
-                broadcast({event: "status", view: snapshot()});
-              }
-            });
-          }, {once: true});
-        } else {
-          current.transcription.agent = {enabled: false, status: "unavailable", locale: txConfig.agentLocale};
-        }
-      } catch (error) {
-        current.micStream?.getTracks().forEach(t => t.stop());
-        current.micStream = null;
-        current.agentTranscriber = null;
-        current.transcription.agent = {
-          enabled: false,
-          status: "error",
-          locale: txConfig.agentLocale,
-          error: error?.message || String(error),
-        };
-      }
-    }
-
-    // Stop may have been pressed while a channel was starting: do not undo its "finalizing" view.
-    if (session !== current || current.stopping) return snapshot();
-    refreshTranscriptionMode(current);
-    setView({...view, status: "active", finalizing: false});
+        resolve();
+      }, CHANNEL_START_TIMEOUT_MS);
+    });
+    await Promise.race([startTranscription(current, track, txConfig), timeout]);
+    clearTimeout(timer);
   } catch (error) {
     if (session !== current) return snapshot();
     await stop(current);

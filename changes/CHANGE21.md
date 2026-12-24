@@ -144,3 +144,11 @@ What a full disk (failed `chrome.storage.local` writes) could still undo:
 - **A half-saved transcript withdrawal still counts.** The withdrawal is written twice: as a setting and in the pending call. If only the second write failed, or Chrome quit between them, a reopened panel took the call's old opt-in and uploaded its transcript. `readConsent()` now applies the setting to the pending call before every upload.
 - Signing in as another agent clears the opt-in and records the new owner in one write. With two writes, one failure could later pass an opt-in back to the previous agent.
 - An expired sign-in withdraws an open "Click again to sign out" question. Before, it hid "You were signed out" for up to 15 s, and the second click seemed to do nothing.
+
+## After the review: Start no longer waits for the microphone
+
+Found while testing in real Chrome 159. `start()` waited for the microphone request, and `background.js` handles Stop and "state" only after Start has replied. A request that nobody answered (for example an open macOS permission question) therefore left the panel on "Starting analysis…" with its button disabled, while the tab was already being captured.
+
+- `start()` now waits at most 2 s for the transcription channels (`CHANNEL_START_TIMEOUT_MS`), then the call goes on. `startTranscription()` holds the channel code, moved but otherwise unchanged.
+- The panel says that the agent's transcription is still starting. If the microphone is allowed later, the agent joins the running call. If that happens after Stop, the microphone is released at once.
+- Chrome itself refuses a request without a stored permission in about 0.2 s, so this needs an unusual delay to show.
