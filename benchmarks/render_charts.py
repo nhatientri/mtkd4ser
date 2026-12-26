@@ -130,16 +130,29 @@ def build_fig_4_15() -> tuple[str, int, int]:
             f'<text x="{x0+pw+8}" y="{yy+4:.1f}" font-size="10.5" fill="#dc2626" text-anchor="start">{val_m}</text>'
         )
 
-    dots_50 = "".join(
-        f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="#059669" stroke="#fff" stroke-width="1.5"/>'
-        f'<text x="{x+7:.1f}" y="{y+14:.1f}" font-size="10.5" font-weight="700" fill="#047857">p50:{v:.0f}</text>'
-        for x, y, v in p50_pts
-    )
-    dots_95 = "".join(
-        f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="#dc2626" stroke="#fff" stroke-width="1.5"/>'
-        f'<text x="{x-6:.1f}" y="{y-9:.1f}" font-size="10.5" font-weight="700" fill="#b91c1c" text-anchor="end">p95:{v:.0f}</text>'
-        for x, y, v in p95_pts
-    )
+    dots_50_parts = []
+    for idx, (x, y, v) in enumerate(p50_pts):
+        if idx == 0:
+            # 10 VUs: place above-right of dot so it never touches the X-axis at y0+ph=324
+            lx, ly, anc = x + 9.0, y - 3.0, "start"
+        else:
+            lx, ly, anc = x + 9.0, min(y + 13.0, y0 + ph - 6.0), "start"
+        dots_50_parts.append(
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="#059669" stroke="#fff" stroke-width="1.5"/>'
+            f'<text x="{lx:.1f}" y="{ly:.1f}" font-size="10.5" font-weight="700" fill="#047857" '
+            f'text-anchor="{anc}" stroke="#ffffff" stroke-width="3.8" paint-order="stroke">p50:{v:.0f}</text>'
+        )
+    dots_50 = "".join(dots_50_parts)
+
+    dots_95_parts = []
+    for idx, (x, y, v) in enumerate(p95_pts):
+        ly = y - 11.0 if idx == 0 else y - 9.0
+        dots_95_parts.append(
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="#dc2626" stroke="#fff" stroke-width="1.5"/>'
+            f'<text x="{x-7:.1f}" y="{ly:.1f}" font-size="10.5" font-weight="700" fill="#b91c1c" '
+            f'text-anchor="end" stroke="#ffffff" stroke-width="3.8" paint-order="stroke">p95:{v:.0f}</text>'
+        )
+    dots_95 = "".join(dots_95_parts)
 
     # Right chart: GET /overview (10, 50 QA) + WS Fan-Out (10, 50 supervisors)
     rcats = [
@@ -221,76 +234,104 @@ def build_fig_4_15() -> tuple[str, int, int]:
 
 
 # ---------------------------------------------------------------------------
-# fig_5_2: 5-fold x 2-seed UR comparison across all 9 held-out configs (incl. B029)
+# fig_5_2: Clean 2-panel UR comparison (5-fold training methods vs teachers + Fold 1 browser ONNX)
 # ---------------------------------------------------------------------------
 def build_fig_5_2() -> tuple[str, int, int]:
-    rows = [
-        ("Nhãn người gán (FT, B022)", 62.13, 67.40, 64.76, False, True),
-        ("2 GV chuyên biệt (MTKD, B022)", 62.14, 66.35, 64.24, False, False),
-        ("1 GV song ngữ FT (KD, B022)", 63.26, 64.27, 63.77, False, False),
-        ("Whisper đóng băng EN+FR (B024)", 64.24, 64.58, 64.41, False, False),
-        ("Whisper chỉ EN (B027)", 63.66, 60.42, 62.04, False, False),
-        ("Whisper chỉ FR (B028)", 62.07, 65.10, 63.59, False, False),
-        ("FT + Oréau FR (B025)", 62.33, 62.92, 62.62, False, False),
-        ("Whisper + Oréau FR (B025)", 64.45, 65.52, 64.98, True, False),
-        ("Whisper đầu FR gộp CaFE+Oréau (B029)", 64.15, 61.77, 62.96, False, False),
+    left_rows = [
+        ("Hai giáo viên cỡ lớn (94,6M)", 69.08, 72.50, None, False, False),
+        ("Tinh chỉnh trực tiếp (FT)", 62.13, 67.40, 64.76, False, True),
+        ("MTKD 2 giáo viên chuyên biệt", 62.14, 66.35, 64.24, True, False),
+        ("KD 1 giáo viên song ngữ", 63.26, 64.27, 63.77, False, False),
     ]
-    x0, y0, pw = 290, 30, 880
-    min_v, max_v = 56.0, 70.0
-    row_h = 62
-    total_h = y0 + len(rows) * row_h + 44
+    right_rows = [
+        ("Mốc FT không giáo viên", 65.61, 72.92, 69.26, False, False),
+        ("model.onnx (FP32 mặc định)", 65.48, 82.29, 73.89, True, True),
+        ("model.int8.onnx (INT8 nén)", 65.53, 81.25, 73.39, False, False),
+    ]
 
-    def sx(v: float) -> float:
-        return x0 + ((v - min_v) / (max_v - min_v)) * pw
+    def build_panel(rows, min_v, max_v, step_v, ref_val, ref_label):
+        x0, y0, pw = 212, 34, 340
+        row_h = 74
+        total_h = y0 + len(rows) * row_h + 38
 
-    grid = []
-    for v in range(56, 71, 2):
-        xx = sx(v)
-        grid.append(
-            f'<line x1="{xx:.1f}" y1="{y0}" x2="{xx:.1f}" y2="{y0+len(rows)*row_h}" stroke="#e2e8f0" stroke-width="1"/>'
-            f'<text x="{xx:.1f}" y="{y0+len(rows)*row_h+20}" font-size="11.5" fill="#475569" text-anchor="middle">{v}%</text>'
-        )
+        def sx(v: float) -> float:
+            return x0 + ((v - min_v) / (max_v - min_v)) * pw
 
-    ref_x = sx(64.76)
-    items = []
-    for idx, (name, en, fr, mn, highlight, bold) in enumerate(rows):
-        ry = y0 + idx * row_h
-        if highlight:
-            items.append(f'<rect x="10" y="{ry+2}" width="1210" height="{row_h-4}" rx="8" fill="#fefce8" stroke="#eab308" stroke-width="1.5"/>')
-        elif idx % 2 == 1:
-            items.append(f'<rect x="10" y="{ry+2}" width="1210" height="{row_h-4}" rx="6" fill="#f8fafc"/>')
-        fw = "700" if (bold or highlight) else "500"
-        items.append(f'<text x="{x0-14}" y="{ry+row_h/2+4:.1f}" font-size="12.5" font-weight="{fw}" fill="#0f172a" text-anchor="end">{name}</text>')
-        for j, (val, col) in enumerate([(en, "#3b82f6"), (fr, "#10b981"), (mn, "#f59e0b")]):
-            by = ry + 9 + j * 15
-            bw = sx(val) - x0
-            fw_v = "700" if j == 2 else "500"
-            items.append(
-                f'<rect x="{x0}" y="{by}" width="{bw:.1f}" height="12" rx="3" fill="{col}"/>'
-                f'<text x="{x0+bw+6:.1f}" y="{by+10}" font-size="11" font-weight="{fw_v}" fill="#1e293b">{val:.2f}%</text>'
+        grid = []
+        v = min_v
+        while v <= max_v + 0.01:
+            xx = sx(v)
+            grid.append(
+                f'<line x1="{xx:.1f}" y1="{y0}" x2="{xx:.1f}" y2="{y0+len(rows)*row_h}" stroke="#e2e8f0" stroke-width="1"/>'
+                f'<text x="{xx:.1f}" y="{y0+len(rows)*row_h+19}" font-size="11" fill="#475569" text-anchor="middle">{int(v)}%</text>'
             )
+            v += step_v
+
+        ref_x = sx(ref_val)
+        bg_items, bar_items, val_items = [], [], []
+        for idx, (name, en, fr, mn, highlight, bold) in enumerate(rows):
+            ry = y0 + idx * row_h
+            row_bg = "#fefce8" if highlight else ("#f8fafc" if idx % 2 == 1 else "#ffffff")
+            if highlight:
+                bg_items.append(f'<rect x="6" y="{ry+3}" width="590" height="{row_h-6}" rx="8" fill="#fefce8" stroke="#eab308" stroke-width="1.5"/>')
+            elif idx % 2 == 1:
+                bg_items.append(f'<rect x="6" y="{ry+3}" width="590" height="{row_h-6}" rx="6" fill="#f8fafc"/>')
+            fw = "700" if (bold or highlight) else "500"
+            bar_items.append(f'<text x="{x0-12}" y="{ry+row_h/2+4:.1f}" font-size="11.8" font-weight="{fw}" fill="#0f172a" text-anchor="end">{name}</text>')
+            series = [(en, "#3b82f6", False), (fr, "#10b981", False)]
+            if mn is not None:
+                series.append((mn, "#f59e0b", True))
+            top_pad = 12 if len(series) == 3 else 20
+            for j, (val, col, is_mean) in enumerate(series):
+                by = ry + top_pad + j * 18
+                bw = sx(val) - x0
+                fw_v = "700" if is_mean else "500"
+                bar_items.append(f'<rect x="{x0}" y="{by}" width="{bw:.1f}" height="13" rx="3" fill="{col}"/>')
+                val_str = f"{val:.2f}%".replace(".", ",")
+                val_items.append(
+                    f'<text x="{x0+bw+6:.1f}" y="{by+10.5}" font-size="11" font-weight="{fw_v}" fill="#1e293b" '
+                    f'stroke="{row_bg}" stroke-width="5.5" stroke-linejoin="round" paint-order="stroke">{val_str}</text>'
+                )
+
+        svg = f"""
+        <svg viewBox="0 0 605 {total_h}" width="100%" height="100%">
+          {"".join(bg_items)}
+          {"".join(grid)}
+          <line x1="{ref_x:.1f}" y1="{y0}" x2="{ref_x:.1f}" y2="{y0+len(rows)*row_h}" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="6,4"/>
+          {"".join(bar_items)}
+          <line x1="{x0}" y1="{y0}" x2="{x0}" y2="{y0+len(rows)*row_h}" stroke="#0f172a" stroke-width="1.6"/>
+          {"".join(val_items)}
+          <rect x="{ref_x-66:.1f}" y="4" width="132" height="21" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="1.2"/>
+          <text x="{ref_x:.1f}" y="18" font-size="10.5" font-weight="700" fill="#b91c1c" text-anchor="middle">{ref_label}</text>
+        </svg>
+        """
+        return svg
+
+    svg_left = build_panel(left_rows, 56, 76, 5, 64.76, "Mốc FT: 64,76%")
+    svg_right = build_panel(right_rows, 60, 88, 7, 69.26, "Mốc FT F1: 69,26%")
 
     body = f"""
     <div class="canvas">
-      <div class="title">So sánh độ phủ không trọng số (UR%) trên 9 cấu hình thực nghiệm (5 fold × 2 seed)</div>
-      <div class="subtitle">Đánh giá chéo độc lập người nói (5 fold × 2 hạt giống = 10 lần chạy/cấu hình) trên mô hình học sinh DistilHuBERT 2 lớp</div>
-      <div style="display:flex;justify-content:center;gap:28px;margin-bottom:6px;font-size:12.5px;font-weight:600;">
+      <div class="title">Đánh giá độ phủ không trọng số (UR%) trên IEMOCAP (Anh) và CaFE (Pháp)</div>
+      <div class="subtitle">So sánh giáo viên cỡ lớn với các phương án huấn luyện DistilHuBERT 5 fold (trái) và bản đóng gói ONNX chạy trên trình duyệt tại Fold 1 (phải)</div>
+      <div style="display:flex;justify-content:center;gap:28px;margin-bottom:10px;font-size:12.5px;font-weight:600;">
         <span><span style="display:inline-block;width:13px;height:13px;background:#3b82f6;border-radius:3px;vertical-align:middle;margin-right:6px;"></span>Tiếng Anh (EN UR)</span>
         <span><span style="display:inline-block;width:13px;height:13px;background:#10b981;border-radius:3px;vertical-align:middle;margin-right:6px;"></span>Tiếng Pháp (FR UR)</span>
-        <span><span style="display:inline-block;width:13px;height:13px;background:#f59e0b;border-radius:3px;vertical-align:middle;margin-right:6px;"></span>Trung bình song ngữ (Mean UR)</span>
+        <span><span style="display:inline-block;width:13px;height:13px;background:#f59e0b;border-radius:3px;vertical-align:middle;margin-right:6px;"></span>Trung bình song ngữ (TB UR)</span>
       </div>
-      <svg viewBox="0 0 1230 {total_h}" width="100%" height="100%">
-        {"".join(items)}
-        {"".join(grid)}
-        <line x1="{x0}" y1="{y0}" x2="{x0}" y2="{y0+len(rows)*row_h}" stroke="#0f172a" stroke-width="1.8"/>
-        <line x1="{ref_x:.1f}" y1="{y0}" x2="{ref_x:.1f}" y2="{y0+len(rows)*row_h}" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="6,4"/>
-        <rect x="{ref_x-76:.1f}" y="3" width="152" height="22" rx="11" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
-        <text x="{ref_x:.1f}" y="18" font-size="11" font-weight="700" fill="#b91c1c" text-anchor="middle">Mốc FT Mean: 64,76%</text>
-        <text x="{x0+pw/2:.1f}" y="{total_h-4}" font-size="12.5" font-weight="700" fill="#0f172a" text-anchor="middle">Độ phủ không trọng số — Unweighted Recall (UR %)</text>
-      </svg>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;flex:1;align-items:stretch;">
+        <div style="border:1.2px solid #e2e8f0;border-radius:10px;padding:12px;display:flex;flex-direction:column;">
+          <div style="text-align:center;font-size:13.5px;font-weight:700;margin-bottom:4px;">(a) So sánh phương án huấn luyện (đánh giá chéo 5 fold)</div>
+          <div style="flex:1;display:flex;align-items:center;">{svg_left}</div>
+        </div>
+        <div style="border:1.2px solid #e2e8f0;border-radius:10px;padding:12px;display:flex;flex-direction:column;">
+          <div style="text-align:center;font-size:13.5px;font-weight:700;margin-bottom:4px;">(b) Bản triển khai ONNX trên tập kiểm thử Fold 1 (n = 1.169)</div>
+          <div style="flex:1;display:flex;align-items:center;">{svg_right}</div>
+        </div>
+      </div>
     </div>
     """
-    return wrap(body), 1260, 740
+    return wrap(body), 1280, 520
 
 
 # ---------------------------------------------------------------------------
@@ -354,7 +395,7 @@ def build_fig_5_3() -> tuple[str, int, int]:
 
             <!-- 80% threshold line -->
             <line x1="62" y1="79" x2="520" y2="79" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="5,4"/>
-            <text x="516" y="73" font-size="10.2" font-weight="600" fill="#b91c1c" text-anchor="end">Ngưỡng kiểm tra lỗi đường ống (80%)</text>
+            <text x="518" y="71" font-size="10.2" font-weight="600" fill="#b91c1c" text-anchor="end" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">Ngưỡng kiểm chuẩn (80%)</text>
 
             <!-- Bar 1: 92% whole clip -->
             <rect x="92" y="50" width="96" height="225" rx="6" fill="#2563eb"/>
@@ -498,10 +539,129 @@ def build_fig_5_4() -> tuple[str, int, int]:
     return wrap(body), 1260, 590
 
 
+def build_fig_4_latency_budget() -> tuple[str, int, int]:
+    # Left panel: 3 clean browser-only latency bars (no Native CPU reference bar)
+    bars_data = [
+        ("Silero VAD v6.3", "(2,20 MB, WASM)", 41, "#0284c7", "41 ms (p90: 53 ms — chỉ ~2,1% chu kỳ)", False),
+        ("DistilHuBERT FP32", "(mặc định, WASM ×1)", 1223, "#2563eb", "1.223 ms", " (p95: 1.244 ms)"),
+        ("Tổng xử lý 1 cửa sổ", "(Resample+VAD+SER+UI)", 1266, "#16a34a", "~1.266 ms", " (dư ~734 ms)"),
+    ]
+    x0, y0, pw = 185, 62, 430
+    max_ms = 2000.0
+    row_h = 82
+
+    def sx(ms: float) -> float:
+        return x0 + (ms / max_ms) * pw
+
+    grid = []
+    for ms in (0, 500, 1000, 1500, 2000):
+        xx = sx(ms)
+        lbl = f"{ms:,}".replace(",", ".") + " ms"
+        fw = "700" if ms == 2000 else "500"
+        col = "#0f172a" if ms == 2000 else "#475569"
+        grid.append(
+            f'<line x1="{xx:.1f}" y1="{y0-10}" x2="{xx:.1f}" y2="{y0+len(bars_data)*row_h}" stroke="#e2e8f0" stroke-width="1"/>'
+            f'<text x="{xx:.1f}" y="{y0+len(bars_data)*row_h+22}" font-size="11.5" font-weight="{fw}" fill="{col}" text-anchor="middle">{lbl}</text>'
+        )
+
+    bar_svg = []
+    for idx, (l1, l2, val, col, main_lbl, tail_lbl) in enumerate(bars_data):
+        ry = y0 + idx * row_h
+        by = ry + 14
+        bh = 44
+        bw = max(14.0, (val / max_ms) * pw)
+        fw_l = "700" if idx == 2 else "600"
+        bar_svg.append(
+            f'<text x="{x0-12}" y="{by+18}" font-size="12.5" font-weight="{fw_l}" fill="#0f172a" text-anchor="end">{l1}</text>'
+            f'<text x="{x0-12}" y="{by+35}" font-size="11" fill="#475569" text-anchor="end">{l2}</text>'
+            f'<rect x="{x0}" y="{by}" width="{bw:.1f}" height="{bh}" rx="6" fill="{col}"/>'
+        )
+        if tail_lbl is False:
+            bar_svg.append(
+                f'<text x="{x0+bw+10:.1f}" y="{by+27}" font-size="12.5" font-weight="700" fill="#1e293b">{main_lbl}</text>'
+            )
+        else:
+            bar_svg.append(
+                f'<text x="{x0+bw/2:.1f}" y="{by+27}" font-size="13" font-weight="700" fill="#ffffff" text-anchor="middle">{main_lbl}</text>'
+                f'<text x="{x0+bw+10:.1f}" y="{by+27}" font-size="12.5" font-weight="700" fill="#1e293b">{tail_lbl}</text>'
+            )
+
+    lim_x = sx(2000)
+    left_svg = f"""
+    <svg viewBox="0 0 715 352" width="100%" height="100%">
+      {"".join(grid)}
+      <line x1="{lim_x:.1f}" y1="{y0-12}" x2="{lim_x:.1f}" y2="{y0+len(bars_data)*row_h}" stroke="#dc2626" stroke-width="2.4" stroke-dasharray="7,5"/>
+      <rect x="{lim_x-96:.1f}" y="12" width="192" height="28" rx="7" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.3"/>
+      <text x="{lim_x:.1f}" y="30" font-size="12" font-weight="700" fill="#b91c1c" text-anchor="middle">Giới hạn bước trượt 2,0 s</text>
+      {"".join(bar_svg)}
+    </svg>
+    """
+
+    # Right panel: Background music false alarm rate (Silero VAD v6.3 vs energy VAD)
+    rx0, ry0, rpw, rph = 58, 42, 340, 232
+    rgrid = []
+    for pct in (0, 25, 50, 75, 100):
+        yy = ry0 + rph - (pct / 100.0) * rph
+        rgrid.append(
+            f'<line x1="{rx0}" y1="{yy:.1f}" x2="{rx0+rpw}" y2="{yy:.1f}" stroke="#e2e8f0" stroke-width="1"/>'
+            f'<text x="{rx0-8}" y="{yy+4:.1f}" font-size="11" fill="#475569" text-anchor="end">{pct}%</text>'
+        )
+    groups = [
+        ("Dev Replay 2", "(Tab Chrome 159)", "20/20", "0% (0/20)"),
+        ("Tập nhạc thực", "(473 s đa thể loại)", "79/79", "0% (0/79)"),
+    ]
+    rbars = []
+    for i, (g1, g2, old_lbl, new_lbl) in enumerate(groups):
+        gx = rx0 + 82 + i * 172
+        rbars.append(
+            f'<rect x="{gx-50}" y="{ry0}" width="54" height="{rph}" rx="5" fill="#ef4444"/>'
+            f'<text x="{gx-23}" y="{ry0-10}" font-size="12" font-weight="700" fill="#0f172a" text-anchor="middle">100%</text>'
+            f'<text x="{gx-23}" y="{ry0+rph/2+4:.1f}" font-size="12" font-weight="700" fill="#0f172a" text-anchor="middle">{old_lbl}</text>'
+            f'<rect x="{gx+10}" y="{ry0+rph-4}" width="54" height="4" rx="2" fill="#16a34a"/>'
+            f'<text x="{gx+37}" y="{ry0+rph-14}" font-size="12" font-weight="700" fill="#0f172a" text-anchor="middle">{new_lbl}</text>'
+            f'<text x="{gx+7}" y="{ry0+rph+22}" font-size="12" font-weight="700" fill="#0f172a" text-anchor="middle">{g1}</text>'
+            f'<text x="{gx+7}" y="{ry0+rph+38}" font-size="11" fill="#475569" text-anchor="middle">{g2}</text>'
+        )
+
+    right_svg = f"""
+    <svg viewBox="0 0 420 335" width="100%" height="100%">
+      {"".join(rgrid)}
+      <line x1="{rx0}" y1="{ry0+rph}" x2="{rx0+rpw}" y2="{ry0+rph}" stroke="#94a3b8" stroke-width="1.3"/>
+      {"".join(rbars)}
+    </svg>
+    """
+
+    body = f"""
+    <div class="canvas" style="padding:18px 20px;">
+      <div style="display:grid;grid-template-columns:1.58fr 1fr;gap:18px;flex:1;">
+        <div style="border:1.3px solid #cbd5e1;border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;">
+          <div style="text-align:center;font-size:15.5px;font-weight:700;color:#0f172a;margin-bottom:4px;">(a) Ngân sách thời gian xử lý mỗi cửa sổ 6 s so với bước trượt 2,0 s</div>
+          <div style="text-align:center;font-size:12px;color:#475569;margin-bottom:6px;">Đo thực tế trên Apple M1, Google Chrome 159 (onnxruntime-web WASM ×1)</div>
+          <div style="flex:1;display:flex;align-items:center;">{left_svg}</div>
+          <div style="background:#dcfce7;border:1.3px solid #86efac;border-radius:8px;padding:9px 14px;text-align:center;font-size:12.5px;font-weight:700;color:#14532d;margin-top:6px;">
+            Kết quả chạy thực trên Chrome 159: 0 / 234 cửa sổ bị bỏ qua (0% skipped) — đồng bộ mượt liên tục
+          </div>
+        </div>
+        <div style="border:1.3px solid #cbd5e1;border-radius:12px;padding:16px 14px;display:flex;flex-direction:column;">
+          <div style="text-align:center;font-size:15.5px;font-weight:700;color:#0f172a;margin-bottom:4px;">(b) Tỷ lệ báo động giả trên nhạc nền</div>
+          <div style="text-align:center;font-size:12px;color:#475569;margin-bottom:8px;">So sánh Silero VAD v6.3 và VAD ngưỡng năng lượng</div>
+          <div style="flex:1;display:flex;align-items:center;">{right_svg}</div>
+          <div style="display:flex;justify-content:center;gap:22px;font-size:12px;font-weight:600;color:#334155;margin-top:4px;">
+            <span><span style="display:inline-block;width:12px;height:12px;background:#ef4444;border-radius:3px;vertical-align:middle;margin-right:6px;"></span>VAD năng lượng cũ</span>
+            <span><span style="display:inline-block;width:12px;height:12px;background:#16a34a;border-radius:3px;vertical-align:middle;margin-right:6px;"></span>Silero VAD v6.3 (mới)</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    """
+    return wrap(body), 1280, 490
+
+
 def main() -> None:
     FIG_DIR.mkdir(parents=True, exist_ok=True)
     for name, fn in [
         ("fig_4_15.png", build_fig_4_15),
+        ("fig_4_latency_budget.png", build_fig_4_latency_budget),
         ("fig_5_2.png", build_fig_5_2),
         ("fig_5_3.png", build_fig_5_3),
         ("fig_5_4.png", build_fig_5_4),
