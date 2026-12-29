@@ -1,0 +1,4 @@
+X5 French: CE -> CE+SupCon (weight 0.5)                     75.2 ->  77.0   +1.7 [+0.6, +3.0]
+   English: CE -> CE+SupCon (weight 0.5)                    82.8 ->  82.9   +0.1 [-0.6, +0.7]
+X5 French: CE -> CE+SupCon (weight 1.0)                     75.2 ->  76.2   +1.0 [+0.1, +1.9]
+   English: CE -> CE+SupCon (weight 1.0)                    82.8 ->  83.1   +0.3 [-0.3, +0.8]

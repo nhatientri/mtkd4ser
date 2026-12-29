@@ -1,0 +1,8 @@
+X1 Oreau: new speaker -> new speaker+sentence               94.7 ->  75.2  -19.5 [-24.0, -15.1]
+X7 CaFE: new speaker -> new speaker+sentence                73.4 ->  64.0   -9.4 [-11.9, -7.1]
+   Oreau full-size speaker-disjoint (vs itself)             95.8 ->  95.8   +0.0 [+0.0, +0.0]
+   train cafe -> test oreau: UR 44.8
+   train oreau -> test cafe: UR 41.8
+   train crema_d -> test cafe: UR 49.7
+   train ravdess -> test cafe: UR 51.2
+   train cafe -> test crema_d: UR 51.7

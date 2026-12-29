@@ -1,0 +1,2 @@
+padded medium last: new speaker -> +new sentence            80.8 ->  78.3   -2.5 [-4.1, -0.8]
+wavlm b6: new speaker -> +new sentence                      77.0 ->  76.5   -0.5 [-2.8, +1.6]

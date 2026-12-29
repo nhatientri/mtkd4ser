@@ -1,0 +1,2 @@
+X6 cafe: mean+std -> attentive statistics                   72.3 ->  75.5   +3.2 [+1.0, +5.5]
+X6 crema_d: mean+std -> attentive statistics                82.4 ->  84.0   +1.6 [+0.0, +3.1]

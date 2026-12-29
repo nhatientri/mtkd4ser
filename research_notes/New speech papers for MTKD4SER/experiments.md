@@ -60,3 +60,21 @@ X3 showed cropping hurts frozen Whisper, so the CaFE tests were repeated on **pa
 | Per-speaker z-score | padded Whisper last block 81.6 -> 89.9, +8.3 [+3.0, +14.2]; padded block 16 84.7 -> 94.1, +9.4 [+4.7, +14.4]; WavLM block 6 77.8 -> 88.0, +10.2 [+6.4, +14.6] |
 
 Oreau, new speaker -> new speaker + new sentence, other encoders: WavLM block 6 83.4 -> 70.7, -12.7 [-16.5, -8.5]; WavLM block 12 -18.9 [-23.2, -14.7]; cropped Whisper-small block 8 -12.2 [-15.1, -9.1]. X1 therefore holds across encoders. Holding out sentences also changes how much of each emotion's wording is seen, and the 90.2% text-only score is the direct evidence of the shortcut. The joint teacher itself was not rerun.
+
+## Outcome of X10 (fine-tuned students, 18 runs, all finished)
+CaFE (French) and CREMA-D (acted English), UR pooled over 6 folds, seed 0, last epoch, labels only (no distillation), Whisper input **cropped** (no 30 s padding).
+
+| Contrast | French | English | Language mean |
+|---|---|---|---|
+| DistilHuBERT -> Whisper-base | 69.3 -> 77.8, +8.5 [0.0, +16.8] | 71.2 -> 79.0, +7.9 [+4.6, +11.1] | **+8.2 [+3.7, +12.6]** |
+| DistilHuBERT -> SEW-tiny (exploratory) | 69.3 -> 68.4, -0.9 [-5.6, +4.2] | 71.2 -> 72.6, +1.4 [-1.1, +4.1] | +0.3 [-2.4, +3.2] |
+
+- Prediction (Whisper-base higher by >= 3 on the mean): **held**. English gaps by fold +2.4, +13.2, +9.8, +9.8, +5.7, +5.8. French gaps by fold +1.0, -12.5, +8.3, +27.1, +15.6, +11.5 (5 of 6 positive, very noisy at 84 clips).
+- **Main caveat: equal epochs, not equal convergence.** Final training loss was 0.25 to 0.38 for DistilHuBERT, 0.45 to 0.53 for SEW-tiny and 0.00 to 0.02 for Whisper-base. Some of the gap may be DistilHuBERT being undertrained at 5 epochs. The project's own recipe and epoch budget were not used.
+- Other caveats: one seed; acted English, not IEMOCAP; learning rate not tuned for any arm; no distillation.
+- Speed, measured separately and natively, one CPU thread, 6 s input (not browser WASM): Whisper-base encoder cropped 100 ms vs DistilHuBERT 384 ms (PyTorch, random weights); SEW-tiny 130 ms vs DistilHuBERT 353 ms (ONNX Runtime, random weights). Whisper-base padded to 30 s: 709 ms. Trainable parameters in X10: Whisper-base 19.0M, DistilHuBERT 19.5M, SEW-tiny 39.0M.
+- Links to X3: cropping cost frozen Whisper-base 3.0 points on CaFE, but the fine-tuned cropped model (77.8) is not below the frozen padded one (76.0). There is no fine-tuned padded arm, so what cropping costs after fine-tuning is unknown.
+
+**Suggested confirming test in the project (not run):** Whisper-base as the student, cropped input, with the project's own folds, IEMOCAP + CaFE, seeds and epoch budget, against the DistilHuBERT FT baseline (`recipe_B_ftbase.args`) on dev first, then distillation. Needs a Kaggle GPU and an opt-in backbone branch with cropped positional embeddings; `FrozenSpeechProbe` pads to 30 s and is frozen.
+
+Scripts are in `scripts/` and raw outputs in `raw_results/`. The scripts use absolute scratch paths from the cloud machine (variable `S`) and must be edited to run elsewhere. `a_nn.py` needs `scripts/common.py` beside it.

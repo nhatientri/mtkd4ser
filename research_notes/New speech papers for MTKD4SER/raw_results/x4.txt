@@ -1,0 +1,4 @@
+X4 French: shared head, one scaler -> per language          75.2 ->  75.9   +0.7 [-1.0, +2.8]
+   French: shared head, one scaler -> separate heads        75.2 ->  74.1   -1.0 [-5.2, +3.0]
+X4 English: shared head, one scaler -> per language         82.6 ->  82.3   -0.3 [-0.8, +0.2]
+   English: shared head, one scaler -> separate heads       82.6 ->  82.3   -0.2 [-1.1, +0.7]

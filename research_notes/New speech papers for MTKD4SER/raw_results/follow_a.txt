@@ -1,0 +1,5 @@
+padded medium: block 24 -> 16                               81.6 ->  84.7   +3.1 [-0.3, +7.3]
+   by block 0:59 4:71 8:84 10:87 12:86 14:86 16:85 18:84 20:84 22:82 24:82
+whisper-medium block 16: padded -> cropped                  84.7 ->  79.7   -5.0 [-9.0, -1.4]
+whisper-small block 8: padded -> cropped                    79.2 ->  80.7   +1.6 [-0.3, +3.6]
+whisper-base block 4: padded -> cropped                     76.6 ->  73.8   -2.8 [-5.6, +0.0]

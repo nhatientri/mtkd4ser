@@ -1,0 +1,5 @@
+wavlm b12 -> padded medium last                             69.1 ->  81.6  +12.5 [+4.9, +19.8]
+wavlm b6 -> padded medium last                              77.8 ->  81.6   +3.8 [-4.9, +10.6]
+padded medium last: global -> per-speaker z                 81.6 ->  89.9   +8.3 [+3.0, +14.2]
+padded medium b16: global -> per-speaker z                  84.7 ->  94.1   +9.4 [+4.7, +14.4]
+wavlm b6: global -> per-speaker z                           77.8 ->  88.0  +10.2 [+6.4, +14.6]
