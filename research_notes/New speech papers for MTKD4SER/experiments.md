@@ -27,3 +27,36 @@ Written 2026-12-29, before any result was seen. Outcomes are added below the pla
 Added before any result, after the distillation reading track finished: X10 also gets a third arm, SEW-tiny (`asapp/sew-tiny-100k`), as exploratory. No prediction beyond that track's guess (within 3 points of DistilHuBERT).
 
 X10 settings, fixed before any run: 6 folds; train = 10 CaFE speakers (420 clips) + 12 CREMA-D speakers (about 650 clips); test = 2 CaFE speakers + 6-7 other CREMA-D speakers; 5 epochs, batch 8, AdamW 5e-5, 10% warm-up, last epoch scored, seed 0, convolutional front ends frozen, same mean-pooled head for all arms. DistilHuBERT keeps its built-in time masking; Whisper has none.
+
+## Outcomes (X1 to X9)
+UR in percent, before -> after, change [95% speaker bootstrap]. Whisper features here are **cropped** unless a row says padded; the project pads to 30 s.
+
+| Id | Result | Against the prediction |
+|---|---|---|
+| X1 | Oreau, equal training size: 94.7 -> 75.2, **-19.5 [-24.0, -15.1]** | Held |
+| X2 WavLM, block 12 -> 6 | CaFE 69.1 -> 77.8, **+8.7 [+2.4, +15.1]**; RAVDESS +7.7 [+4.4, +11.2]; CREMA-D +3.9 [+2.0, +5.7] | Held |
+| X2 Whisper-medium, block 24 -> 16 | CaFE 74.1 -> 79.7, +5.6 [+0.9, +9.7]; RAVDESS +2.2 [-0.4, +4.8]; CREMA-D +2.4 [+1.0, +3.8] | **Wrong** (predicted within +-2; >= +4 was the falsifier). Measured on cropped input, see follow-up |
+| X3 CaFE, padded -> cropped, last block | base 76.0 -> 73.1, -3.0 [-5.0, -0.9]; small -3.6 [-6.6, -0.2]; medium 81.6 -> 74.1, **-7.5 [-11.1, -3.3]** | **Wrong** (predicted < 2). Medium passes the falsifier; base and small fall between |
+| X4 | French 75.2 -> 75.9, +0.7 [-1.0, +2.8]; English -0.3 [-0.8, +0.2]. Separate heads did not beat the shared head either (French -1.0 [-5.2, +3.0]), so the project's 3.61-point gap was not reproduced and there was nothing to recover | Below the predicted range, not resolved |
+| X5 | French, weight 0.5: 75.2 -> 77.0, +1.7 [+0.6, +3.0]; weight 1.0: +1.0 [+0.1, +1.9]. English +0.1 and +0.3 | In the predicted range. The interval excludes 0, but only speakers were resampled: 3 seeds, two weights tried, frozen features |
+| X6 | CaFE 72.3 -> 75.5, +3.2 [+1.0, +5.5]; CREMA-D (1 seed) +1.6 [0.0, +3.1] | **Wrong** on CaFE (>= +3 was the falsifier). The trained mean+std baseline (72.3) is below plain logistic regression on the same features (74.1), so the gain over the project's actual probe is only about +1.4 |
+| X7 | CaFE, equal training size: 73.4 -> 64.0, **-9.4 [-11.9, -7.1]** | Larger than the predicted 2 to 6, just short of the "serious" line at 10. Sentences seen in training inflate CaFE scores |
+| X8 | French, labels 69.0: in-sample targets +2.0 [+0.3, +3.7]; out-of-fold +1.7 [-0.8, +4.1]; out-of-fold calibrated +2.0 [-0.6, +4.5]. English +0.7, +1.2, +0.9 | Not falsified, but out-of-fold targets were **no better than in-sample ones** in French, so the reason for the idea is not supported |
+| X9 per-speaker z-score | Whisper: CaFE +5.4 [+2.6, +8.7], RAVDESS +6.1 [+2.4, +9.9], CREMA-D +4.1 [+2.6, +5.6], Oreau -0.7 [-2.6, +1.2]. WavLM: +8.3, +5.6, +5.7, +1.0 | Held on CaFE. No labels used, but it sees all of a test speaker's clips, and these corpora are balanced by emotion, which real use is not |
+
+Cross-corpus, cropped Whisper-medium: CaFE -> Oreau 44.8, Oreau -> CaFE 41.8, CREMA-D -> CaFE 49.7, RAVDESS -> CaFE 51.2, CaFE -> CREMA-D 51.7.
+
+Limits: about 20 contrasts were tested without correction, so a single interval that barely excludes 0 is weak evidence. CaFE has only 12 speakers, which makes its bootstrap intervals too narrow if anything. English is acted speech, not IEMOCAP. All of this is on frozen features.
+
+## Follow-ups, chosen after seeing X1 to X9 (exploratory)
+X3 showed cropping hurts frozen Whisper, so the CaFE tests were repeated on **padded** features, the project's setting.
+
+| Check on CaFE | Result |
+|---|---|
+| **Corrects X7.** New speaker -> new speaker + new sentence | padded Whisper-medium 80.8 -> 78.3, **-2.5 [-4.1, -0.8]**; WavLM block 6 77.0 -> 76.5, -0.5 [-2.8, +1.6]. The 9.4-point drop is specific to cropped Whisper and should not be quoted as CaFE's general sentence effect |
+| Whisper-medium padded, block 24 -> 16 | 81.6 -> 84.7, +3.1 [-0.3, +7.3]: same direction as X2, not resolved. Blocks 8 to 20 all score 84 to 87 |
+| Cropping cost at a middle block | medium b16 -5.0 [-9.0, -1.4]; small b8 +1.6 [-0.3, +3.6]; base b4 -2.8 [-5.6, 0.0] |
+| Whisper lead over WavLM Base+ | padded Whisper last block vs WavLM block 12: +12.5 [+4.9, +19.8]; vs WavLM block 6: **+3.8 [-4.9, +10.6]**. Most of the French lead goes away once WavLM is read at a middle block |
+| Per-speaker z-score | padded Whisper last block 81.6 -> 89.9, +8.3 [+3.0, +14.2]; padded block 16 84.7 -> 94.1, +9.4 [+4.7, +14.4]; WavLM block 6 77.8 -> 88.0, +10.2 [+6.4, +14.6] |
+
+Oreau, new speaker -> new speaker + new sentence, other encoders: WavLM block 6 83.4 -> 70.7, -12.7 [-16.5, -8.5]; WavLM block 12 -18.9 [-23.2, -14.7]; cropped Whisper-small block 8 -12.2 [-15.1, -9.1]. X1 therefore holds across encoders. Holding out sentences also changes how much of each emotion's wording is seen, and the 90.2% text-only score is the direct evidence of the shortcut. The joint teacher itself was not rerun.
