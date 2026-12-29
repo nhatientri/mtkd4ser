@@ -1,0 +1,4 @@
+oreau text-only UR 90.2 sentences 58 with one emotion only 49
+cafe text-only UR 26.0 sentences 6 with one emotion only 0
+ravdess text-only UR 24.9 sentences 2 with one emotion only 0
+crema_d text-only UR 25.3 sentences 12 with one emotion only 0
